@@ -7,15 +7,20 @@ Client -> server
   {"type":"hello"}                              ask for the config handshake
   {"type":"observe","now":12.5,                 bodies/inputs optional, logged only
    "tags":[[0,84.0,271.0], ...],                (tag_id, x, y) full-frame px
-   "players":{"2a":true,"2b":false,"3":false}}
+   "players":{"2a":true,"2b":false,"3":false},
+   "choices":{"p1":"PICK:3"}}                   click-to-act only: panel clicks
   {"type":"reset"}                              start a fresh round
 
 Server -> client
   {"type":"config", ...client_config(),         sent on hello and on connect
-   "players":["p1","p2"],"bots":["p2"]}         bodies to spawn; which are bots
-  {"type":"state", ...Engine.tick() snapshot,   commands only when bots play,
-   "commands":{"p2":{"throttle":1.0,            only in replies to observe
-                     "turn":-0.5,"grab":false}}}
+   "body_radius":44.7,                          so Godot sizes bodies as planned
+   "players":["p1","p2"],"bots":["p2"],         bodies to spawn; which are driven
+   "control":{"p1":"actions"}}                  which get a click panel
+  {"type":"state", ...Engine.tick() snapshot,   commands only when bodies are
+   "commands":{"p2":{"throttle":1.0,            driven (bots, click-to-act)
+                     "turn":-0.5,"grab":false}},
+   "panel":{"p1":{"legal":[...],"labels":{..},  click-to-act only; bridge.macro
+            "current":"PICK:3","status":"running","reason":""}}}
   {"type":"error","message":"..."}
 """
 

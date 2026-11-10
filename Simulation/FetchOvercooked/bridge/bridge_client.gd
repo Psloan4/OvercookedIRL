@@ -20,6 +20,10 @@ var _buf := ""
 
 
 func _ready() -> void:
+	# `godot ... -- --port=8790` to reach a server not on the default port.
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--port="):
+			port = int(arg.get_slice("=", 1))
 	if autoconnect:
 		open()
 
@@ -88,11 +92,16 @@ func send(msg: Dictionary) -> void:
 		_peer.put_data((JSON.stringify(msg) + "\n").to_utf8_buffer())
 
 
-# bodies/inputs are for the game log only; the rules ignore them.
+# bodies/inputs are for the game log only; the rules ignore them. choices are
+# panel clicks ({player: action id}) for the server's executor to start.
 func observe(now: float, tags: Array, players: Dictionary,
-		bodies: Dictionary = {}, inputs: Dictionary = {}) -> void:
-	send({"type": "observe", "now": now, "tags": tags, "players": players,
-		"bodies": bodies, "inputs": inputs})
+		bodies: Dictionary = {}, inputs: Dictionary = {},
+		choices: Dictionary = {}) -> void:
+	var msg := {"type": "observe", "now": now, "tags": tags, "players": players,
+		"bodies": bodies, "inputs": inputs}
+	if not choices.is_empty():
+		msg["choices"] = choices
+	send(msg)
 
 
 func reset_round() -> void:

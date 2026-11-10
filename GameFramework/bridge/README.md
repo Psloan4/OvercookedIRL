@@ -22,6 +22,34 @@ at a gated station for its scan to finish.
 
     python -m bridge.server --players 1 --p1 alice --note "solo"
 
+## Click-to-act
+
+`--p1-control actions` (or `--p2-control`) swaps that body's keys for a panel
+of high-level actions down the right of the window. The player clicks, and an
+executor in Python walks, turns and grabs for them:
+
+    python -m bridge.server --players 1 --p1-control actions --p1 alice
+    python -m bridge.server --p1-control actions --p2-bot bridge.bots:Planner
+
+| action | does |
+|---|---|
+| `GOTO:<1/2a/2b/3/4>` | walk to that station and face it; standing at a gated one attends it |
+| `PICK:<tag>` | walk to that item and pick it up |
+| `PLACE` | put what you hold down on a free spot of the station you're at |
+| `STOP` | cancel and stand still |
+
+Only actions possible right now are shown, always in the same order and never
+ranked, so the choices recorded are the player's. A click while an action is
+running replaces it. The status line says what is running and why one failed
+(item taken by the partner, out of reach, station full, blocked).
+
+`macro.py` owns the action list (`VOCAB`), what's legal (`legal()`), and the
+geometry: where a body stands at each station and where a placed item lands
+(a few slots per station, so items don't stack). `executor.py` drives a body
+through one action: it plans a path around the solid table, then steers
+with the same turn-then-drive the bots use. One panel for now, so one player
+clicks; the other plays keys or is a bot.
+
 ## Bots
 
 `--p1-bot MODULE:CLASS` (or `--p2-bot`) hands that body to a Python policy.
@@ -35,7 +63,19 @@ loop test rather than a cook) as examples. A bot's moves land in the log's
     python -m bridge.server --players 1 --p1-bot bridge.bots:Seek
     python -m bridge.server --p1 alice --p2-bot mymodels.bc:Policy   # human + bot
 
-Rounds still start on Enter.
+A policy with `level = "macro"` picks actions instead of throttle/turn: it
+returns `{"action": "PICK:3"}` (or `{}` to let the running one go on), reads
+its executor's progress in `obs["macro"]`, and the server's executor does the
+driving, exactly as for a clicking player. `Planner` is the baseline: it takes
+`actions.py`'s top-ranked move and runs it as PICK -> GOTO -> PLACE.
+
+    python -m bridge.server --players 1 --p1-bot bridge.bots:Planner
+
+Rounds still start on Enter. For an unattended run, pass Godot
+`-- --autostart` to start the first round on connect, and `--port=N` to reach
+a server on another port:
+
+    godot --path Simulation/FetchOvercooked res://bridge/bridge_map.tscn -- --autostart
 
 ## Game logs
 
@@ -51,6 +91,11 @@ The seed drives every random draw (orders, item variants), so seed + obs
 rebuild each state exactly; `replay` checks that. `--no-log` turns it off,
 `--seed N` fixes the seed.
 
+Schema 2 adds two fields to `obs` for click-to-act and macro-bot bodies:
+`choices` (the action started on that tick) and `macro` (what the executor is
+doing: action, status, reason). The header marks those bodies
+`control: actions`. Schema 1 logs still read and replay.
+
 ## Training data
 
     python -m bridge.dataset              # logs/*.jsonl.gz -> logs/dataset.npz
@@ -65,8 +110,21 @@ into one set and one model can drive either body. `X` holds the features
 `player`, `tick` point back at the log line.
 
 `--every 6` (the default) keeps 10 decisions a second; a grab anywhere in the
-window counts. Bot-driven bodies are left out unless `--include-bots`; logs
+window counts. Bodies whose motor commands came from software (bots, and the
+executor behind a click panel) are left out unless `--include-bots`; logs
 recorded under different rules are flagged, or dropped with `--strict-rules`.
+
+### Decision-level labels
+
+    python -m bridge.dataset --labels macro      # logs/*.jsonl.gz -> logs/macro.npz
+
+One example per decision, same `X`. `A` is an index into `actions`
+(`macro.VOCAB`), and `mask` marks what was legal at that moment. A
+click-to-act body gives its recorded clicks. A keyboard body gives decisions
+read back out of its grabs, marked `inferred`: a pick-up is `PICK:t`, and a
+put-down on a station is `GOTO:<station>` then `PLACE`. So keyboard rounds
+already on disk become decision-level data too. Their timing is approximate:
+a keyboard log can't say when the player decided.
 
 A learned policy builds its input with `dataset.featurize(obs, state, me)`
 inside `act()`, the same function the dataset used.
@@ -75,6 +133,7 @@ inside `act()`, the same function the dataset used.
 
     python -m bridge.selftest             # rules through the observation interface
     python -m bridge.fake_godot --spawn   # same, over a real socket
+    python -m bridge.executor_test        # click-to-act: executor + Planner on a stand-in body
 
 ## Files
 
@@ -82,13 +141,16 @@ inside `act()`, the same function the dataset used.
 |---|---|
 | `engine.py` | rules driven by observations instead of cameras; `build_stations()` + `client_config()` |
 | `protocol.py` | wire format, `LineReader` framing |
-| `server.py` | TCP loop; runs bot policies |
-| `bots.py` | policy interface and example bots |
+| `server.py` | TCP loop; runs bot policies and click-to-act executors |
+| `bots.py` | policy interface and example bots, including the macro `Planner` |
+| `macro.py` | click-to-act actions: vocabulary, `legal()`, station spots, panel labels |
+| `executor.py` | drives a body through one macro action (path around the table, steering, grab) |
+| `executor_test.py` | executor and `Planner` on a tank-drive stand-in, scored by the real engine |
 | `selftest.py` | scripted burger, no sockets |
 | `fake_godot.py` | stand-in client speaking the real protocol |
 | `logger.py` | per-round gzipped JSONL game logs |
 | `replay.py` | re-runs a log through the engine and checks it matches |
-| `dataset.py` | logs -> per-player training examples; `featurize()` for bots |
+| `dataset.py` | logs -> per-player training examples (motor or macro labels); `featurize()` for bots |
 
 ## The interface
 

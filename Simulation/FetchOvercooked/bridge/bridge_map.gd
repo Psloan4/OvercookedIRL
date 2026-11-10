@@ -50,9 +50,16 @@ var _round: int = Round.IDLE
 var _built := false
 var _sized := false
 var _final_score := 0
+# `godot ... -- --autostart` starts the first round as soon as the server is
+# up, with no Enter -- for headless runs and bot-only data collection.
+var _autostart := "--autostart" in OS.get_cmdline_user_args()
 
 var _hud: BridgeHud
 var _banner: Label
+# Click-to-act (server --pN-control actions): the panel, and clicks waiting to
+# ride on the next observe.
+var _panel: BridgeActionsPanel = null
+var _choices: Dictionary = {}
 
 
 func _ready() -> void:
@@ -103,6 +110,10 @@ func _on_config(config: Dictionary) -> void:
 			var short_side: float = min(float(s["w"]), float(s["h"]))
 			var third: float = short_side * WORLD_SCALE * BODY_FRACTION
 			body_radius = third * 0.5 * sqrt(BODY_AREA_SCALE)
+	# Same formula, computed by the server so its executor plans for exactly
+	# this body. An older server doesn't send it.
+	if config.has("body_radius"):
+		body_radius = float(config["body_radius"]) * WORLD_SCALE
 
 	# The delivery board is a real object, so config.py hands it over already
 	# sized and placed in table space -- not the camera crop the live game uses.
@@ -174,6 +185,13 @@ func _on_config(config: Dictionary) -> void:
 
 	add_child(_hud)
 	add_child(_banner)
+	var control: Dictionary = config.get("control", {})
+	for body_name in control:
+		if str(control[body_name]) == "actions" and _panel == null:
+			_panel = BridgeActionsPanel.new()
+			_panel.player = str(body_name)
+			_panel.chosen.connect(_on_chosen)
+			add_child(_panel)
 	_play = play
 	_fit_window()
 	_fit_view()
@@ -197,7 +215,7 @@ func _fit_window() -> void:
 	# The project stretches by canvas_items, so the base viewport -- not the
 	# window -- is what the arena is laid out against. Match it to the arena
 	# and there is nothing left over to letterbox.
-	var base := Vector2i(int(round(frame.size.x)),
+	var base := Vector2i(int(round(frame.size.x + _panel_width())),
 		int(round(frame.size.y + BridgeHud.HEIGHT)))
 	get_window().content_scale_size = base
 
@@ -213,7 +231,7 @@ func _fit_view() -> void:
 		return
 	var frame := _play.grow(WALL)
 	var view := get_viewport_rect().size
-	var room := view - Vector2(0.0, BridgeHud.HEIGHT)
+	var room := view - Vector2(_panel_width(), BridgeHud.HEIGHT)
 	if room.x <= 0.0 or room.y <= 0.0:
 		return
 	_view_size = view
@@ -225,11 +243,15 @@ func _fit_view() -> void:
 	if cam == null:
 		push_warning("bridge: no Camera2D -- view not framed")
 		return
-	# Shift up by half the bar so the arena centres in the room below it.
-	cam.position = _play.get_center() - Vector2(0.0, BridgeHud.HEIGHT * 0.5 / fit)
+	# Shift up by half the bar so the arena centres in the room below it, and
+	# right by half the actions panel so it centres in the room beside that.
+	cam.position = _play.get_center() + Vector2(_panel_width() * 0.5 / fit,
+		-BridgeHud.HEIGHT * 0.5 / fit)
 	cam.zoom = Vector2.ONE * fit
 	# Full width, so the arena flows straight into the bar with no gap.
 	_hud.set_span(0.0, view.x)
+	if _panel != null:
+		_panel.set_frame(view, BridgeHud.HEIGHT)
 	print("bridge: camera current=%s zoom=%v pos=%v" % [
 		str(cam.is_current()), cam.zoom, cam.position])
 
@@ -379,6 +401,7 @@ func _begin_round() -> void:
 		p.rotation = 0.0
 	_now = 0.0
 	_final_score = 0
+	_choices.clear()
 	client.reset_round()
 	_banner.visible = false
 	_set_players_active(true)
@@ -413,7 +436,8 @@ func _physics_process(delta: float) -> void:
 		return
 
 	if _round != Round.RUNNING:
-		if Input.is_action_just_pressed("ui_accept"):
+		if Input.is_action_just_pressed("ui_accept") \
+				or (_autostart and _round == Round.IDLE):
 			_begin_round()
 		return
 
@@ -457,7 +481,8 @@ func _physics_process(delta: float) -> void:
 		}
 		inputs[p.player_name] = p.read_input()
 
-	client.observe(_now, tags, players, bodies, inputs)
+	client.observe(_now, tags, players, bodies, inputs, _choices)
+	_choices = {}
 
 
 func _on_state(state: Dictionary) -> void:
@@ -467,6 +492,10 @@ func _on_state(state: Dictionary) -> void:
 	var combining: Dictionary = state.get("combining", {})
 	var delivery: Dictionary = state.get("delivery_scans", {})
 	var ready: Array = state.get("combine_ready", [])
+
+	var panels: Dictionary = state.get("panel", {})
+	if _panel != null and panels.has(_panel.player):
+		_panel.show_panel(panels[_panel.player])
 
 	var commands: Dictionary = state.get("commands", {})
 	for p in _players:
@@ -502,6 +531,17 @@ func _on_state(state: Dictionary) -> void:
 	_hud.set_points(_final_score)
 	_hud.set_time_left(_game_seconds - _now)
 	_hud.set_orders(state.get("orders", []))
+
+
+func _panel_width() -> float:
+	return BridgeActionsPanel.WIDTH if _panel != null else 0.0
+
+
+# A click in the panel. Held for the next observe, and only while a round
+# runs -- a click between rounds would otherwise start the next one moving.
+func _on_chosen(player: String, action_id: String) -> void:
+	if _round == Round.RUNNING:
+		_choices[player] = action_id
 
 
 func _dist_to_rect(p: Vector2, r: Rect2) -> float:

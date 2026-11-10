@@ -15,6 +15,15 @@ body it drives, "p1" or "p2" -- with:
       than every tick or the body grabs and drops on alternate frames.
   reset(seed)   optional; called at the start of every round.
 
+A policy with `level = "macro"` answers at the decision level instead:
+
+  act(obs, state) -> {"action": "PICK:3"} to start an action (bridge.macro),
+                     or {} to let the running one carry on
+      obs["macro"][name] says what its executor is doing ("action", "status"
+      running | done | failed | idle, "reason"), and bridge.macro.legal()
+      lists what it may start. The server's Executor does the driving. See
+      Planner.
+
 Coordinates are config.py's full-frame pixels. A body faces
 (sin rot, -cos rot): rot 0 is up the screen, positive turns clockwise.
 
@@ -25,11 +34,14 @@ same lag a human has between seeing and pressing.
 from __future__ import annotations
 
 import math
+from types import SimpleNamespace
+
+import actions as actions_mod
+from bridge import macro
 
 # Godot sizes the body off the Cooking station and puts the grab point at the
-# arm tip (bridge_map.gd BODY_*, bridge_player.gd NOSE_*). With the current
-# config that lands about here; Seek only needs it roughly.
-ARM_REACH = 79.0
+# arm tip (bridge_map.gd BODY_*, bridge_player.gd NOSE_*); macro mirrors both.
+ARM_REACH = macro.ARM
 GRAB_SLACK = 25.0
 
 
@@ -104,3 +116,132 @@ class Seek:
 
 def _wrap(a):
     return (a + math.pi) % (2 * math.pi) - math.pi
+
+
+class Planner:
+    """Decision-level baseline: each time its body is free, take actions.py's
+    best-ranked move and run it as PICK -> GOTO -> PLACE (a WAIT is a GOTO and
+    then standing there). Stays put while a scan runs at the gated station it
+    is attending, since walking off resets it.
+
+        python -m bridge.server --players 1 --p1-bot bridge.bots:Planner
+    """
+
+    level = "macro"
+
+    def __init__(self, name):
+        self.name = name
+        self.reset()
+
+    def reset(self, seed=None):
+        self._queue = []
+
+    def act(self, obs, state):
+        me = (obs.get("bodies") or {}).get(self.name)
+        if me is None:
+            return {}
+        ex = (obs.get("macro") or {}).get(self.name, {})
+        if ex.get("status") == "running":
+            return {}
+        if ex.get("status") == "failed":
+            self._queue = []
+        legal = macro.legal(obs, state, self.name)
+        while self._queue:
+            nxt = self._queue.pop(0)
+            if nxt in legal or nxt.startswith("GOTO"):
+                return {"action": nxt}
+            self._queue = []
+        if me.get("carrying") is not None:
+            self._queue = self._place_plan(obs, state, me["carrying"])
+            return {"action": self._queue.pop(0)}
+        if self._attending_scan(me, state):
+            return {}
+        plan = self._fresh_plan(obs, state, legal, me)
+        if not plan:
+            return {}
+        self._queue = plan
+        return {"action": self._queue.pop(0)}
+
+    # ---------------- planning ----------------
+
+    def _ranked(self, obs, state):
+        bodies = obs.get("bodies") or {}
+        others = {b.get("carrying") for n, b in bodies.items() if n != self.name}
+        items = [{"id": t, "state": state["items"].get(str(t), {}).get("state")}
+                 for t, _, _ in obs.get("tags") or () if t not in others]
+        items = [it for it in items if it["state"]]
+        orders = [SimpleNamespace(**o) for o in state.get("orders", [])]
+        return actions_mod.available_actions(items, orders, _station_status(state))
+
+    def _fresh_plan(self, obs, state, legal, me):
+        full = {s for s in macro.STATIONS if not macro.free_spots(s, obs)}
+        pos = {t: (x, y) for t, x, y in obs.get("tags") or ()}
+
+        def at(tag):
+            return macro.where(*pos[tag]) if tag in pos else None
+
+        ranked = self._ranked(obs, state)
+        # A full station blocks everything headed there, so clear it first.
+        ranked.sort(key=lambda a: a.tag is None or at(a.tag) not in full)
+        for a in ranked:
+            dest = actions_mod._DEST_TO_STYPE.get(a.dest)
+            if a.verb == "WAIT":
+                if a.ready and macro.station_at(me) == dest:
+                    continue        # already here and attending
+                return [f"GOTO:{dest}"]
+            if dest in full:
+                continue
+            tag = a.tag if a.tag is not None else self._find(obs, state, a.item_state)
+            if tag is None or f"PICK:{tag}" not in legal:
+                continue
+            if a.kind == "deliver" and not a.wanted and at(tag) not in full:
+                continue            # a discard for points it can't score
+            return [f"PICK:{tag}", f"GOTO:{dest}", macro.PLACE]
+        return []
+
+    def _place_plan(self, obs, state, tag):
+        """Holding something with no plan (a failed step): put it where it
+        goes next if there's room, or back on the board."""
+        for a in self._ranked(obs, state):
+            dest = actions_mod._DEST_TO_STYPE.get(a.dest)
+            if a.verb == "MOVE" and a.tag == tag and macro.free_spots(dest, obs, tag):
+                return [f"GOTO:{dest}", macro.PLACE]
+        return ["GOTO:4", macro.PLACE]
+
+    @staticmethod
+    def _find(obs, state, item_state):
+        """A loose item in item_state, for a START (which names no tag)."""
+        held = {b.get("carrying") for b in (obs.get("bodies") or {}).values()}
+        for t, _, _ in sorted(obs.get("tags") or ()):
+            if t not in held and state["items"].get(str(t), {}).get("state") == item_state:
+                return t
+        return None
+
+    def _attending_scan(self, me, state):
+        s = macro.station_at(me)
+        if s not in macro.GATED:
+            return False
+        ids = (state.get("stations", {}).get(s) or {}).get("ids", [])
+        scans, burning = state.get("scans", {}), state.get("burning", {})
+        # combine_ready isn't held for: it waits on a partner someone has to
+        # fetch, and that someone is this body.
+        return any(t in scans and not burning.get(t) for t in ids)
+
+
+def _station_status(state):
+    """The engine snapshot's stations, in the shape actions.py reads."""
+    scans = state.get("scans", {})
+    burning = state.get("burning", {})
+    ready = set(state.get("combine_ready", []))
+    out = {}
+    for stype, st in (state.get("stations") or {}).items():
+        ids = [int(t) for t in st.get("ids", [])]
+        out[stype] = {
+            "gated": stype in macro.GATED,
+            "player_present": st.get("player_present", True),
+            "ids": ids,
+            "scans": {t: scans[str(t)] for t in ids if str(t) in scans},
+            "burning": {t: True for t in ids if burning.get(str(t))},
+            "combine_ready": {t: True for t in ids if str(t) in ready},
+        }
+    return out

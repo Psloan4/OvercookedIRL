@@ -8,6 +8,9 @@ One gzipped JSONL file per round. Lines, by "kind":
 
 obs carries the engine inputs (now, tags, players) and, from Godot, the
 per-player "bodies" and "inputs" the engine ignores but imitation needs.
+Schema 2 adds, for click-to-act and macro-bot bodies, "choices" ({player:
+action id} started this tick) and "macro" ({player: {action, status,
+reason}}, the executor after this tick); see bridge.macro.
 Seed + obs is enough to rebuild every state; see bridge.replay.
 """
 
@@ -20,7 +23,8 @@ import json
 import os
 import subprocess
 
-SCHEMA = 1
+SCHEMA = 2
+SCHEMAS = (1, 2)      # what readers accept; 2 only adds fields
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_DIR = os.path.join(ROOT, "logs")

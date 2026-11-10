@@ -22,6 +22,12 @@ what steering needs and doesn't care which lane a body started in.
 turn are the window's first tick; grab is whether it was pressed anywhere in
 the window, so no press is dropped. A policy trained this way should hold its
 throttle/turn for N ticks and send each grab once.
+
+--labels macro gives one example per decision instead, labelled with a
+bridge.macro action (A = index into `actions`, `mask` = what was legal then):
+the recorded clicks of a click-to-act body, or, for a keyboard body,
+decisions read back out of its grabs (`inferred` = 1). Same X either way, so
+old keyboard rounds become decision-level data too.
 """
 
 from __future__ import annotations
@@ -33,7 +39,7 @@ import os
 
 import numpy as np
 
-from bridge import logger
+from bridge import logger, macro
 from bridge.engine import FOOD_TAGS
 from config import (COMBINATIONS, COMPLETE_STATES, GAME_SECONDS,
                     ICE_CREAM_FLAVORS, PLAYER_ZONES, RECIPIES, STATION_DEFS,
@@ -180,23 +186,35 @@ def action(inputs) -> np.ndarray:
                        float(bool(inputs.get("grab")))], dtype=np.float32)
 
 
-def from_log(path, every=1, include_bots=False):
-    """(header, {player: (X, A, ticks)}) for one log. Bot-driven bodies are
-    left out unless include_bots, so a dataset imitates people by default."""
+def _load(path):
     lines = list(logger.read(path))
     if not lines or lines[0].get("kind") != "header":
         raise ValueError(f"{path}: no header")
     header = lines[0]
-    if header.get("schema") != logger.SCHEMA:
+    if header.get("schema") not in logger.SCHEMAS:
         raise ValueError(f"{path}: schema {header.get('schema')}, "
-                         f"expected {logger.SCHEMA}")
+                         f"expected one of {logger.SCHEMAS}")
     # The reset tick carries no bodies; nothing acted on it.
     ticks = [(i, l) for i, l in enumerate(lines)
              if l.get("kind") == "tick" and l["obs"].get("bodies")]
+    return header, ticks
+
+
+def _driven(entry) -> bool:
+    """A body whose throttle/turn/grab came from software -- a bot, or the
+    executor behind a click panel -- rather than a person's keys."""
+    return entry.get("kind") == "bot" or entry.get("control") == "actions"
+
+
+def from_log(path, every=1, include_bots=False):
+    """(header, {player: (X, A, ticks)}) for one log, motor labels. Bodies
+    whose motor commands came from software (bots, click-to-act executors)
+    are left out unless include_bots, so a dataset imitates people's hands."""
+    header, ticks = _load(path)
     roster = header.get("players", {})
     out = {}
     for me in roster:
-        if roster[me].get("kind") == "bot" and not include_bots:
+        if _driven(roster[me]) and not include_bots:
             continue
         X, A, T = [], [], []
         for w in range(0, len(ticks), every):
@@ -215,13 +233,98 @@ def from_log(path, every=1, include_bots=False):
     return header, out
 
 
-def build(paths, every=1, include_bots=False, strict_rules=False):
+# --- Decision-level (macro) labels ----------------------------------------------
+
+def _mask(obs, state, me, chosen) -> np.ndarray:
+    m = np.zeros(len(macro.VOCAB), dtype=bool)
+    for a in macro.legal(obs, state, me):
+        m[macro.INDEX[a]] = True
+    # The click was made against the panel a frame or two earlier (and an
+    # inferred one against no panel at all), so the action taken always
+    # counts as available.
+    m[macro.INDEX[chosen]] = True
+    return m
+
+
+def _clicked(ticks, me):
+    """[(index into ticks, action id)] from a log's recorded choices."""
+    return [(k, l["obs"]["choices"][me]) for k, (_, l) in enumerate(ticks)
+            if me in (l["obs"].get("choices") or {})]
+
+
+def _inferred(ticks, me):
+    """[(index into ticks, action id)] read back out of a keyboard round.
+
+    Every grab that changes what the body holds is an event: picking up #t
+    is PICK:t; a put-down that lands on a station is GOTO:<station> then
+    PLACE. PICK and the GOTO after it are dated to the tick after the previous
+    event, PLACE to the release itself, since a keyboard log can't say when
+    the player made up their mind. A put-down off every station has no macro
+    equivalent and is dropped.
+    """
+    out = []
+    since = 0                       # first tick after the last event
+    for k in range(len(ticks) - 1):
+        obs, nxt = ticks[k][1]["obs"], ticks[k + 1][1]["obs"]
+        if not (obs.get("inputs", {}).get(me) or {}).get("grab"):
+            continue
+        before = (obs["bodies"].get(me) or {}).get("carrying")
+        after = ((nxt.get("bodies") or {}).get(me) or {}).get("carrying")
+        if before == after:
+            continue
+        if before is None:
+            out.append((since, f"PICK:{after}"))
+        else:
+            pos = {t: (x, y) for t, x, y in nxt.get("tags") or ()}
+            s = macro.where(*pos[before]) if before in pos else None
+            if s is not None:
+                out.append((since, f"GOTO:{s}"))
+                out.append((k, macro.PLACE))
+        since = k + 1
+    return out
+
+
+def from_log_macro(path, include_bots=False):
+    """(header, {player: (X, A, M, ticks, inferred)}) for one log, one example
+    per decision. Click-to-act bodies give their recorded choices; keyboard
+    bodies give decisions inferred from their grabs (inferred=1). Bots are
+    left out unless include_bots."""
+    header, ticks = _load(path)
+    roster = header.get("players", {})
+    out = {}
+    for me in roster:
+        if roster[me].get("kind") == "bot" and not include_bots:
+            continue
+        live = roster[me].get("control") == "actions"
+        events = _clicked(ticks, me) if live else _inferred(ticks, me)
+        X, A, M, T = [], [], [], []
+        for k, a in events:
+            if a not in macro.INDEX:
+                continue
+            i, l = ticks[k]
+            if me not in l["obs"]["bodies"]:
+                continue
+            X.append(featurize(l["obs"], l["state"], me))
+            A.append(macro.INDEX[a])
+            M.append(_mask(l["obs"], l["state"], me, a))
+            T.append(i)
+        if X:
+            out[me] = (np.stack(X), np.asarray(A, dtype=np.int32), np.stack(M),
+                       np.asarray(T, dtype=np.int32),
+                       np.full(len(X), not live, dtype=bool))
+    return header, out
+
+
+def build(paths, every=1, include_bots=False, strict_rules=False, labels="motor"):
     """Stacks every log's examples. Returns the arrays np.savez writes."""
     current = logger.rules_hash()
-    X, A, E, P, T, files, skipped = [], [], [], [], [], [], []
+    X, A, M, E, P, T, I, files, skipped = [], [], [], [], [], [], [], [], []
     for path in paths:
         try:
-            header, views = from_log(path, every, include_bots)
+            if labels == "macro":
+                header, views = from_log_macro(path, include_bots)
+            else:
+                header, views = from_log(path, every, include_bots)
         except (ValueError, KeyError) as e:
             skipped.append(f"{os.path.basename(path)}: {e}")
             continue
@@ -232,7 +335,13 @@ def build(paths, every=1, include_bots=False, strict_rules=False):
             continue
         ep = len(files)
         files.append(path)
-        for me, (x, a, t) in views.items():
+        for me, view in views.items():
+            if labels == "macro":
+                x, a, m, t, inf = view
+                M.append(m)
+                I.append(inf)
+            else:
+                x, a, t = view
             X.append(x)
             A.append(a)
             E.append(np.full(len(x), ep, dtype=np.int32))
@@ -245,24 +354,34 @@ def build(paths, every=1, include_bots=False, strict_rules=False):
         print(f"  skipped {s}")
     if not X:
         raise SystemExit("no examples")
-    return {
+    data = {
         "X": np.concatenate(X), "A": np.concatenate(A),
         "episode": np.concatenate(E), "player": np.concatenate(P),
         "tick": np.concatenate(T),
-        "features": np.asarray(FEATURES), "actions": np.asarray(ACTIONS),
+        "features": np.asarray(FEATURES),
         "files": np.asarray(files), "every": np.int32(every),
-        "rules_hash": np.asarray(current),
+        "rules_hash": np.asarray(current), "labels": np.asarray(labels),
     }
+    if labels == "macro":
+        data["mask"] = np.concatenate(M)
+        data["inferred"] = np.concatenate(I)
+        data["actions"] = np.asarray(macro.VOCAB)
+    else:
+        data["actions"] = np.asarray(ACTIONS)
+    return data
 
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("logs", nargs="*",
                     help="log files (default: every log in the log dir)")
-    ap.add_argument("-o", "--out", default=os.path.join(logger.DEFAULT_DIR,
-                                                        "dataset.npz"))
+    ap.add_argument("-o", "--out", default=None,
+                    help="default logs/dataset.npz (motor) or logs/macro.npz")
+    ap.add_argument("--labels", default="motor", choices=("motor", "macro"),
+                    help="motor: throttle/turn/grab per tick window; "
+                         "macro: one bridge.macro action per decision")
     ap.add_argument("--every", type=int, default=6,
-                    help="keep every Nth tick (default 6: 10 decisions/s)")
+                    help="motor only: keep every Nth tick (default 6: 10/s)")
     ap.add_argument("--include-bots", action="store_true",
                     help="also learn from bot-driven bodies")
     ap.add_argument("--strict-rules", action="store_true",
@@ -270,9 +389,17 @@ if __name__ == "__main__":
     a = ap.parse_args()
     paths = a.logs or sorted(glob.glob(os.path.join(logger.DEFAULT_DIR,
                                                     "*.jsonl.gz")))
-    data = build(paths, a.every, a.include_bots, a.strict_rules)
-    np.savez_compressed(a.out, **data)
+    out = a.out or os.path.join(logger.DEFAULT_DIR, "dataset.npz"
+                                if a.labels == "motor" else "macro.npz")
+    data = build(paths, a.every, a.include_bots, a.strict_rules, a.labels)
+    np.savez_compressed(out, **data)
     X, A = data["X"], data["A"]
     solo = float((X[:, FEATURES.index("partner_present")] == 0).mean())
-    print(f"{len(X)} examples x {X.shape[1]} features from {len(data['files'])} "
-          f"logs, {solo:.0%} solo, {int(A[:, 2].sum())} grabs -> {a.out}")
+    head = (f"{len(X)} examples x {X.shape[1]} features from "
+            f"{len(data['files'])} logs, {solo:.0%} solo")
+    if a.labels == "macro":
+        inf = int(data["inferred"].sum())
+        print(f"{head}, {len(X) - inf} clicked + {inf} inferred decisions, "
+              f"{len(macro.VOCAB)} actions -> {out}")
+    else:
+        print(f"{head}, {int(A[:, 2].sum())} grabs -> {out}")

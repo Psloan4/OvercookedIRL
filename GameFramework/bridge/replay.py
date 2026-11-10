@@ -17,7 +17,7 @@ import os
 import sys
 
 from bridge.engine import Engine
-from bridge.logger import DEFAULT_DIR, SCHEMA, read, rules_hash
+from bridge.logger import DEFAULT_DIR, SCHEMA, SCHEMAS, read, rules_hash
 
 
 def _norm(obj):
@@ -53,7 +53,7 @@ def check(path) -> bool:
     if not header or header.get("kind") != "header":
         print(f"  {path}: no header")
         return False
-    if header.get("schema") != SCHEMA:
+    if header.get("schema") not in SCHEMAS:
         print(f"  warning: schema {header.get('schema')}, replay expects {SCHEMA}")
     if header.get("rules_hash") != rules_hash():
         print("  warning: rules changed since this was recorded "

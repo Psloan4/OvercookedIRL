@@ -8,6 +8,7 @@ Run: python -m bridge.server [--port 8777] [--debug]
      python -m bridge.server --p1 alice --p2 bob --note "first session"
      python -m bridge.server --players 1 --p1 alice   # solo: Godot spawns p1 only
      python -m bridge.server --players 1 --p1-bot bridge.bots:Seek
+     python -m bridge.server --players 1 --p1-control actions   # click-to-act
 Each round is logged to GameFramework/logs/ (see bridge.logger).
 """
 
@@ -18,7 +19,9 @@ import importlib
 import random
 import socket
 
+from bridge import macro
 from bridge.engine import Engine, client_config
+from bridge.executor import Executor
 from bridge.logger import DEFAULT_DIR, GameLogger
 from bridge.protocol import HOST, PORT, LineReader, encode
 
@@ -47,11 +50,21 @@ def command(raw) -> dict:
             "grab": bool(raw.get("grab"))}
 
 
+def is_macro(bot) -> bool:
+    """A policy that answers with {"action": ...} (bridge.macro) rather than
+    throttle/turn/grab. Declared by `level = "macro"` on the class."""
+    return getattr(bot, "level", "motor") == "macro"
+
+
 def handle(conn, addr, debug=False, logger=None, seed=None, players=PLAYERS,
-           bots=None):
+           bots=None, clickers=()):
     """bots: {player name: policy}. Those bodies take the policy's commands,
-    sent back with each state, instead of the keyboard."""
+    sent back with each state, instead of the keyboard.
+
+    clickers: bodies a human drives by clicking actions in Godot's panel. They,
+    and macro-level bots, move through an Executor."""
     bots = bots or {}
+    clickers = tuple(clickers)
     print(f"[bridge] client connected from {addr[0]}:{addr[1]}")
     engine = Engine(debug=debug)
     round_seed = new_seed(seed)
@@ -59,15 +72,67 @@ def handle(conn, addr, debug=False, logger=None, seed=None, players=PLAYERS,
     reader = LineReader()
     ticks = 0
     game_seconds = client_config()["game_seconds"]
+    executors = {name: Executor(name) for name in players
+                 if name in clickers or (name in bots and is_macro(bots[name]))}
     # Which bodies Godot spawns; the rules don't care how many there are.
+    # Clicked bodies are driven like bots -- by the commands on each reply.
+    # body_radius is sent so Godot sizes bodies exactly as the executor plans
+    # for them (it lives in macro, outside the rules hash).
     config_msg = encode({"type": "config", **client_config(),
-                         "players": list(players), "bots": list(bots)})
+                         "body_radius": macro.BODY_RADIUS,
+                         "players": list(players),
+                         "bots": [p for p in players if p in bots or p in clickers],
+                         "control": {p: "actions" for p in clickers}})
 
     def step(obs):
+        """Rules, then decisions, then the log line, then the reply.
+
+        obs["choices"] arrives from Godot for clicked bodies; macro bots' picks
+        are added to it here, and obs["macro"] records what each executor is
+        doing after this tick, so a log line holds every decision with the tick
+        it was made on. Neither is an engine input, so replay is unaffected.
+        """
         snapshot = engine.tick(obs["now"], obs["tags"], obs["players"])
+        commands = {}
+        choices = {p: c for p, c in (obs.get("choices") or {}).items()
+                   if p in clickers and c}
+        # Macro bots see what every executor is doing as of the last tick.
+        obs.pop("macro", None)
+        status = {p: ex.snapshot() for p, ex in executors.items()}
+        for name, bot in bots.items():
+            if name in executors:
+                pick = (bot.act({**obs, "macro": status}, snapshot) or {}).get("action")
+                if pick:
+                    choices[name] = pick
+            else:
+                commands[name] = command(bot.act(obs, snapshot))
+        for name, pick in choices.items():
+            if pick not in macro.INDEX:
+                print(f"[bridge] {name}: unknown action {pick!r}")
+                continue
+            executors[name].start(pick)
+        for name, ex in executors.items():
+            commands[name] = command(ex.step(obs))
+        if choices:
+            obs["choices"] = choices
+        else:
+            obs.pop("choices", None)
+        if executors:
+            obs["macro"] = {p: ex.snapshot() for p, ex in executors.items()}
         if logger:
             logger.tick(obs, snapshot)
-        return snapshot
+        # Commands ride on the reply rather than in the snapshot, so the
+        # logged state stays exactly what replay rebuilds. What a driven body
+        # acted on comes back in the next obs's "inputs", logged like a human's.
+        reply = {"type": "state", **snapshot}
+        if commands:
+            reply["commands"] = commands
+        if clickers:
+            reply["panel"] = {
+                p: macro.panel(obs, snapshot, p, executors[p].current,
+                               executors[p].status, executors[p].reason)
+                for p in clickers}
+        return snapshot, reply
 
     # Push the handshake immediately; a client that wants it again can ask.
     conn.sendall(config_msg)
@@ -89,10 +154,12 @@ def handle(conn, addr, debug=False, logger=None, seed=None, players=PLAYERS,
                     for bot in bots.values():
                         if hasattr(bot, "reset"):
                             bot.reset(round_seed)
+                    for ex in executors.values():
+                        ex.reset()
                     if logger:
                         logger.begin(round_seed, game_seconds)
-                    snapshot = step({"now": 0.0, "tags": [], "players": {}})
-                    conn.sendall(encode({"type": "state", **snapshot}))
+                    _, reply = step({"now": 0.0, "tags": [], "players": {}})
+                    conn.sendall(encode(reply))
                 elif kind == "observe":
                     # A client that never resets still gets logged.
                     if logger and not logger.open:
@@ -101,19 +168,11 @@ def handle(conn, addr, debug=False, logger=None, seed=None, players=PLAYERS,
                     obs.setdefault("now", 0.0)
                     obs.setdefault("tags", [])
                     obs.setdefault("players", {})
-                    snapshot = step(obs)
+                    snapshot, reply = step(obs)
                     ticks += 1
                     for d in snapshot["delivered"]:
                         print(f"[bridge] +{d['points']} {d['state']}"
                               f"  (total {snapshot['points']})")
-                    # Commands ride on the reply rather than in the snapshot,
-                    # so the logged state stays exactly what replay rebuilds.
-                    # What a bot body acted on comes back in the next obs's
-                    # "inputs", logged like a human's.
-                    reply = {"type": "state", **snapshot}
-                    if bots:
-                        reply["commands"] = {name: command(bot.act(obs, snapshot))
-                                             for name, bot in bots.items()}
                     conn.sendall(encode(reply))
                 elif kind == "error":
                     print(f"[bridge] {msg.get('message')}")
@@ -126,7 +185,7 @@ def handle(conn, addr, debug=False, logger=None, seed=None, players=PLAYERS,
 
 
 def serve(host=HOST, port=PORT, debug=False, logger=None, seed=None,
-          players=PLAYERS, bots=None):
+          players=PLAYERS, bots=None, clickers=()):
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as srv:
         srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         srv.bind((host, port))
@@ -137,7 +196,7 @@ def serve(host=HOST, port=PORT, debug=False, logger=None, seed=None,
             conn, addr = srv.accept()
             try:
                 handle(conn, addr, debug=debug, logger=logger, seed=seed,
-                       players=players, bots=bots)
+                       players=players, bots=bots, clickers=clickers)
             except ConnectionError as e:
                 print(f"[bridge] connection lost: {e}")
             finally:
@@ -163,6 +222,10 @@ if __name__ == "__main__":
                     help="drive p1 with this policy instead of the keyboard")
     ap.add_argument("--p2-bot", metavar="MODULE:CLASS",
                     help="drive p2 with this policy instead of the keyboard")
+    ap.add_argument("--p1-control", default="keys", choices=("keys", "actions"),
+                    help="actions: p1 clicks high-level actions in Godot's panel")
+    ap.add_argument("--p2-control", default="keys", choices=("keys", "actions"),
+                    help="actions: p2 clicks high-level actions in Godot's panel")
     ap.add_argument("--note", default="", help="free text saved in each log")
     a = ap.parse_args()
     players = PLAYERS[:a.players]
@@ -176,6 +239,21 @@ if __name__ == "__main__":
             ap.error(f"--{p}-bot needs {p} in the game (see --players)")
         bots[p] = load_bot(spec, p)
         who[p] = {"id": a.p1 if p == "p1" else a.p2, "kind": "bot", "policy": spec}
+    clickers = []
+    for p, control in (("p1", a.p1_control), ("p2", a.p2_control)):
+        if control != "actions":
+            continue
+        if p not in players:
+            ap.error(f"--{p}-control needs {p} in the game (see --players)")
+        if p in bots:
+            ap.error(f"{p} can't be both a bot and click-controlled")
+        clickers.append(p)
+        who[p] = {**who[p], "control": "actions"}
+    if len(clickers) > 1:
+        ap.error("one click panel for now: give --pN-control actions to one player")
+    for p, bot in bots.items():
+        if is_macro(bot):
+            who[p]["control"] = "actions"
     logger = None if a.no_log else GameLogger(
         a.log_dir, players={p: who[p] for p in players}, note=a.note)
-    serve(a.host, a.port, a.debug, logger, a.seed, players, bots)
+    serve(a.host, a.port, a.debug, logger, a.seed, players, bots, clickers)

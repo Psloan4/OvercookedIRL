@@ -1,0 +1,252 @@
+"""Drive the executor against a stand-in for Godot's bodies, with no Godot.
+
+A small tank-drive model of bridge_player.gd (same speeds, arm, drop, grab
+radius, one frame of command lag, a solid table to slide along) runs the
+macro actions, and the real rules Engine scores what lands where. Checks:
+
+  * GOTO reaches every station's spot without entering the table
+  * PICK -> GOTO -> PLACE carries an item into each station's rect
+  * a burger cooks end to end by macro actions alone
+
+Run: python -m bridge.executor_test
+"""
+
+from __future__ import annotations
+
+import math
+
+from bridge import macro
+from bridge.engine import Engine, FOOD_TAGS
+from bridge.executor import Executor
+from config import FINAL_STATION_SECTIONS, IDS
+
+DT = 1.0 / 60.0
+MOVE_SPEED = 535.5     # bridge_player.gd
+TURN_SPEED = 3.5
+
+
+class Body:
+    def __init__(self, name, x, y):
+        self.name, self.x, self.y, self.rot = name, x, y, 0.0
+        self.carrying = None
+
+    def obs(self):
+        return {"x": self.x, "y": self.y, "rot": self.rot,
+                "carrying": self.carrying, "zone": None}
+
+
+class World:
+    """Bodies + item positions, stepped like bridge_map.gd's physics frame."""
+
+    def __init__(self, players=("p1",)):
+        self.now = 0.0
+        tx, ty, tw, th = macro.TX, macro.TY, macro.TW, macro.TH
+        spawn = {"p1": (tx + tw * 0.25, ty - 90.0), "p2": (tx + tw * 0.75, ty + th + 90.0)}
+        self.bodies = {p: Body(p, *spawn[p]) for p in players}
+        self.items = {}
+        x0, y0, x1, y1 = macro.BOARD
+        sec = (y1 - y0) / len(FINAL_STATION_SECTIONS)
+        slots = {}
+        for t in FOOD_TAGS:
+            kind = IDS[t]
+            row = FINAL_STATION_SECTIONS.index(kind)
+            k = slots.get(kind, 0)
+            slots[kind] = k + 1
+            self.items[t] = [x0 + (x1 - x0) * (0.30 + 0.40 * k), y0 + sec * (row + 0.5)]
+        self._cmd = {p: {} for p in players}
+        self.engine = Engine()
+        self.engine.start(seed=1)
+        self.state = self.engine.tick(0.0, [], {})
+        self.max_intrusion = 0.0
+
+    def zones(self):
+        present = {z: False for z in ("2a", "2b", "3")}
+        for b in self.bodies.values():
+            best, best_d = None, macro.PRESENCE_REACH
+            for s in macro.GATED:
+                d = _dist_to_rect(b.x, b.y, macro._RECT[s])
+                if d < best_d:
+                    best, best_d = s, d
+            if best:
+                present[best] = True
+        return present
+
+    def observe(self, choices=None):
+        tags = [[t, x, y] for t, (x, y) in self.items.items()]
+        return {"now": self.now, "tags": tags, "players": self.zones(),
+                "bodies": {p: b.obs() for p, b in self.bodies.items()},
+                "choices": choices or {}}
+
+    def apply(self, name, cmd):
+        """Held until the next command, as Godot does; grab is one press."""
+        self._cmd[name] = cmd
+
+    def tick(self):
+        for p, b in self.bodies.items():
+            c = self._cmd[p]
+            if c.get("grab"):
+                self._grab(b)
+                c = dict(c, grab=False)
+                self._cmd[p] = c
+            b.rot += float(c.get("turn", 0.0)) * TURN_SPEED * DT
+            v = float(c.get("throttle", 0.0)) * MOVE_SPEED * DT
+            nx, ny = b.x + math.sin(b.rot) * v, b.y - math.cos(b.rot) * v
+            # move_and_slide against the table: keep whichever axis is free.
+            if not _hits(nx, ny):
+                b.x, b.y = nx, ny
+            elif not _hits(nx, b.y):
+                b.x = nx
+            elif not _hits(b.x, ny):
+                b.y = ny
+            self.max_intrusion = max(self.max_intrusion, _intrusion(b.x, b.y))
+            if b.carrying is not None:
+                self.items[b.carrying] = [b.x + math.sin(b.rot) * macro.DROP,
+                                          b.y - math.cos(b.rot) * macro.DROP]
+        self.now += DT
+        obs = self.observe()
+        self.state = self.engine.tick(self.now, obs["tags"], obs["players"])
+        return obs
+
+    def _grab(self, b):
+        if b.carrying is not None:
+            b.carrying = None
+            return
+        tip = (b.x + math.sin(b.rot) * macro.ARM, b.y - math.cos(b.rot) * macro.ARM)
+        held = {o.carrying for o in self.bodies.values()}
+        best, best_d = None, macro.GRAB_RADIUS
+        for t, (x, y) in self.items.items():
+            d = math.hypot(x - tip[0], y - tip[1])
+            if t not in held and d < best_d:
+                best, best_d = t, d
+        b.carrying = best
+
+
+def _dist_to_rect(x, y, r):
+    cx, cy = min(max(x, r[0]), r[2]), min(max(y, r[1]), r[3])
+    return math.hypot(x - cx, y - cy)
+
+
+def _intrusion(x, y):
+    """How far a body's circle overlaps the table, px (0 = clear)."""
+    return max(0.0, macro.BODY_RADIUS - _dist_to_rect(x, y, macro.TABLE)) \
+        if not macro.in_rect(x, y, macro.TABLE) else macro.BODY_RADIUS
+
+
+def _hits(x, y):
+    return _intrusion(x, y) > 0.0
+
+
+def run(world, name, action, limit=15.0):
+    """Run one action to completion; returns (status, reason, seconds)."""
+    ex = Executor(name)
+    ex.start(action)
+    obs = world.observe()
+    t0 = world.now
+    while ex.status == "running" and world.now - t0 < limit:
+        if action != macro.STOP and action not in macro.legal(obs, world.state, name) \
+                and world.now == t0:
+            return "illegal", action, 0.0
+        world.apply(name, ex.step(obs))
+        obs = world.tick()
+    for _ in range(3):              # let the last command settle
+        world.apply(name, ex.step(obs))
+        obs = world.tick()
+    return ex.status, ex.reason, world.now - t0
+
+
+def check(cond, msg):
+    print(("  ok   " if cond else "  FAIL ") + msg)
+    return bool(cond)
+
+
+def main():
+    ok = True
+    w = World()
+    print("GOTO every station")
+    for s in macro.STATIONS:
+        st, why, secs = run(w, "p1", f"GOTO:{s}")
+        b = w.bodies["p1"]
+        at = macro.station_at(b.obs())
+        ok &= check(st == "done" and at == s,
+                    f"GOTO:{s} -> {st} {why} in {secs:.1f}s, at {at}")
+    ok &= check(w.max_intrusion < 1.0, f"never entered the table "
+                f"(max overlap {w.max_intrusion:.1f}px)")
+
+    print("PICK -> GOTO -> PLACE into each station")
+    for s, tag in (("1", 0), ("2a", 2), ("2b", 9), ("3", 6)):
+        w = World()
+        steps = [f"PICK:{tag}", f"GOTO:{s}", macro.PLACE]
+        res = [run(w, "p1", a) for a in steps]
+        x, y = w.items[tag]
+        ok &= check(all(r[0] == "done" for r in res) and macro.where(x, y) == s,
+                    f"#{tag} -> {s}: {[r[0] + (' ' + r[1] if r[1] else '') for r in res]}"
+                    f" lands in {macro.where(x, y)}")
+
+    print("burger by macro actions")
+    w = World()
+    w.engine.orders.clear()
+    import order as order_mod
+    o = order_mod.Order(0.0)
+    o.type = "complete_burger"
+    w.engine.orders.orders.append(o)
+    w.engine.orders.order_num = 1
+
+    def do(*actions):
+        for a in actions:
+            st, why, _ = run(w, "p1", a, limit=30.0)
+            if st != "done":
+                print(f"    {a}: {st} {why}")
+                return False
+        return True
+
+    def wait(seconds):
+        for _ in range(int(seconds / DT)):
+            w.apply("p1", {})
+            w.tick()
+
+    def state(tag):
+        return w.state["items"].get(str(tag), {}).get("state")
+
+    good = do("PICK:2", "GOTO:2a", "PLACE")
+    wait(4.5)                    # p1 is standing at Slicing, so it scans
+    print(f"    cheese: {state(2)}")
+    good &= do("PICK:2", "GOTO:2b", "PLACE", "PICK:0", "GOTO:1", "PLACE")
+    wait(12.5)                   # Cooking is ungated; it burns 12s after that
+    print(f"    patty: {state(0)}")
+    good &= do("PICK:0", "GOTO:2b", "PLACE")
+    for _ in range(10):          # combine, then cheese_patty scans again here
+        if state(0) == "assembled_burger":
+            break
+        wait(1.0)
+    print(f"    patty: {state(0)}  cheese: {state(2)}")
+    burger = 0
+    good &= do(f"PICK:{burger}", "GOTO:3", "PLACE")
+    wait(4.5)
+    print(f"    burger: {state(burger)}")
+    good &= do(f"PICK:{burger}", "GOTO:4", "PLACE")
+    wait(0.5)
+    ok &= check(good and w.state["points"] > 0,
+                f"burger delivered, {w.state['points']} points")
+
+    print("Planner bot, one full round")
+    from bridge.bots import Planner
+    w = World()
+    bot, ex = Planner("p1"), Executor("p1")
+    obs = w.observe()
+    decisions = 0
+    while w.now < 150.0:
+        pick = bot.act({**obs, "macro": {"p1": ex.snapshot()}}, w.state).get("action")
+        if pick:
+            decisions += 1
+            ex.start(pick)
+        w.apply("p1", ex.step(obs))
+        obs = w.tick()
+    ok &= check(w.state["points"] > 0,
+                f"{w.state['points']} points from {decisions} decisions")
+
+    print("PASS" if ok else "FAILED")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
