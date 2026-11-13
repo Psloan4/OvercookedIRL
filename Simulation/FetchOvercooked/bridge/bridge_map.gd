@@ -67,6 +67,14 @@ var _panel: BridgeActionsPanel = null
 var _choices: Dictionary = {}
 # stype -> outline Panel over that station, lit while its GO TO is hovered.
 var _station_hl: Dictionary = {}
+# stype -> Rect2 in world space, for clicks on the map.
+var _station_rects: Dictionary = {}
+# The queued plan as numbers on the map (bridge_markers.gd), and what the
+# pointer is over there: "item:2", "station:2a" or "".
+var _markers: BridgeMarkers = null
+var _map_target := ""
+# The last notice shown, so each one flashes its item once.
+var _notice_at := -1.0
 
 
 func _ready() -> void:
@@ -200,6 +208,10 @@ func _on_config(config: Dictionary) -> void:
 			_panel.chosen.connect(_on_chosen)
 			_panel.hovered.connect(_on_hovered)
 			add_child(_panel)
+			# Over items and bodies, so the numbers are never hidden.
+			_markers = BridgeMarkers.new()
+			_markers.z_index = 10
+			add_child(_markers)
 	_play = play
 	_fit_window()
 	_fit_view()
@@ -348,6 +360,7 @@ func _add_region(x: float, y: float, w: float, h: float,
 
 	if not stype.is_empty():
 		_station_hl[stype] = _add_highlight(holder, rect.size)
+		_station_rects[stype] = Rect2(holder.position, rect.size)
 
 
 func _add_board(rect: Rect2, color_hex: String, sections: Array) -> void:
@@ -371,6 +384,7 @@ func _add_board(rect: Rect2, color_hex: String, sections: Array) -> void:
 	title.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	holder.add_child(title)
 	_station_hl["4"] = _add_highlight(holder, rect.size)
+	_station_rects["4"] = rect
 
 	var n := sections.size()
 	if n == 0:
@@ -485,6 +499,98 @@ func _set_players_active(on: bool) -> void:
 
 # ---------------- tick ----------------
 
+# ---------------- clicks on the map ----------------
+
+# What is under a point in world space: a loose item first (items sit on the
+# stations), then a station or the board. Items being carried are skipped,
+# so a click over your own held item lands on the station beneath it.
+func _target_at(world: Vector2) -> String:
+	var best: BridgeItem = null
+	var best_d := BridgeItem.SIZE.x * 0.6
+	for child in _items_root.get_children():
+		var it := child as BridgeItem
+		if it == null or it.held_by != null:
+			continue
+		var d := it.global_position.distance_to(world)
+		if d < best_d:
+			best_d = d
+			best = it
+	if best != null:
+		return "item:%d" % best.tag
+	for stype in _station_rects:
+		if (_station_rects[stype] as Rect2).has_point(world):
+			return "station:%s" % stype
+	return ""
+
+
+# A pointer event's position (viewport pixels) in world space, through the
+# camera's zoom and offset.
+func _screen_to_world(screen: Vector2) -> Vector2:
+	return get_canvas_transform().affine_inverse() * screen
+
+
+func _over_panel(screen: Vector2) -> bool:
+	return screen.x >= get_viewport_rect().size.x - _panel_width() 		or screen.y <= BridgeHud.HEIGHT
+
+
+# Hover: every pointer move, even over the panel (_input sees it before the
+# GUI does), so leaving the arena clears the map's highlight.
+func _input(event: InputEvent) -> void:
+	if _panel == null or not (event is InputEventMouseMotion):
+		return
+	var t := ""
+	var at: Vector2 = (event as InputEventMouseMotion).position
+	if _round == Round.RUNNING and not _over_panel(at):
+		t = _target_at(_screen_to_world(at))
+	if t == _map_target:
+		return
+	_map_target = t
+	var id := ""
+	if t.begins_with("item:"):
+		id = "PICK:" + t.get_slice(":", 1)
+	elif t.begins_with("station:"):
+		id = "GOTO:" + t.get_slice(":", 1)
+	_on_hovered(_panel.player, id)
+	_panel.mark(id)
+
+
+# Click: the same queue op a panel button makes, naming what was clicked;
+# the server decides what it means (macro.resolve). Shift = do it now.
+func _unhandled_input(event: InputEvent) -> void:
+	if _panel == null or _round != Round.RUNNING:
+		return
+	var mb := event as InputEventMouseButton
+	if mb == null or not mb.pressed or mb.button_index != MOUSE_BUTTON_LEFT:
+		return
+	if _over_panel(mb.position):
+		return
+	var t := _target_at(_screen_to_world(mb.position))
+	if t.is_empty():
+		return
+	_on_chosen(_panel.player, {"op": "now" if mb.shift_pressed else "add",
+		"target": t, "via": "map"})
+	get_viewport().set_input_as_handled()
+
+
+# A click that did nothing: the panel says why; an item that was clicked
+# blinks red, once per notice.
+func _show_notice(notice: Dictionary) -> void:
+	if notice.is_empty():
+		return
+	var at := float(notice.get("at", -1.0))
+	if at == _notice_at:
+		return
+	_notice_at = at
+	var target := str(notice.get("target", ""))
+	if not target.begins_with("item:"):
+		return
+	var tag := int(target.get_slice(":", 1))
+	for child in _items_root.get_children():
+		var it := child as BridgeItem
+		if it != null and it.tag == tag:
+			it.flash()
+
+
 func _physics_process(delta: float) -> void:
 	if not _built:
 		return
@@ -555,7 +661,11 @@ func _on_state(state: Dictionary) -> void:
 
 	var panels: Dictionary = state.get("panel", {})
 	if _panel != null and panels.has(_panel.player):
-		_panel.show_panel(panels[_panel.player])
+		var mine: Dictionary = panels[_panel.player]
+		_panel.show_panel(mine)
+		if _markers != null:
+			_markers.set_marks(mine.get("markers", []), _to_world)
+		_show_notice(mine.get("notice", {}))
 
 	var commands: Dictionary = state.get("commands", {})
 	for p in _players:
@@ -597,11 +707,15 @@ func _panel_width() -> float:
 	return BridgeActionsPanel.WIDTH if _panel != null else 0.0
 
 
-# A click in the panel. Held for the next observe, and only while a round
-# runs -- a click between rounds would otherwise start the next one moving.
-func _on_chosen(player: String, action_id: String) -> void:
-	if _round == Round.RUNNING:
-		_choices[player] = action_id
+# A click in the panel: a queue op (add / now / remove). Held, in click order,
+# for the next observe, and only while a round runs -- a click between rounds
+# would otherwise start the next one moving.
+func _on_chosen(player: String, op: Dictionary) -> void:
+	if _round != Round.RUNNING:
+		return
+	if not _choices.has(player):
+		_choices[player] = []
+	(_choices[player] as Array).append(op)
 
 
 func _dist_to_rect(p: Vector2, r: Rect2) -> float:

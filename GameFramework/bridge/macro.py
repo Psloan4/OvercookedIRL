@@ -303,10 +303,165 @@ def colors(obs, state, me, ids) -> dict[str, str]:
     return out
 
 
-def panel(obs, state, me, current=None, status="idle", reason="") -> dict:
-    """What the Godot panel shows for one body; rides on the state reply."""
-    ids = legal(obs, state, me)
-    shown = ids if current is None or current in ids else ids + [current]
-    return {"legal": ids, "labels": labels(obs, state, me, shown),
-            "colors": colors(obs, state, me, shown),
-            "current": current, "status": status, "reason": reason}
+# --- Queued plans ----------------------------------------------------------------
+
+QUEUE_MAX = 5          # actions waiting behind the running one
+
+
+def project(obs, state, me, plan) -> dict:
+    """obs as it should look once `me` has carried out `plan` (action ids, in
+    order): where the body will stand and what it will hold, and where items
+    it places will sit. Everything else -- the partner, items' states -- is
+    left as it is now; this is a forecast for the panel, not a simulation.
+    """
+    bodies = {k: dict(v) for k, v in (obs.get("bodies") or {}).items()}
+    body = bodies.get(me)
+    if body is None or not plan:
+        return obs
+    tags = {t: (x, y) for t, x, y in obs.get("tags") or ()}
+
+    def view():
+        return {**obs, "bodies": bodies,
+                "tags": [[t, x, y] for t, (x, y) in tags.items()]}
+
+    for a in plan:
+        verb, arg = parse(a)
+        if verb == "GOTO" and arg in SPOTS:
+            sp = SPOTS[arg][0]
+            body.update(x=sp.x, y=sp.y, rot=sp.rot)
+        elif verb == "PICK":
+            t = int(arg)
+            if t in tags:
+                ap = approach(*tags[t], body)
+                if ap is not None:
+                    body.update(x=ap[0], y=ap[1], rot=ap[2])
+            body["carrying"] = t
+        elif verb == "PLACE":
+            t, s = body.get("carrying"), station_at(body)
+            if t is not None and s is not None:
+                free = free_spots(s, view(), t)
+                if free:
+                    sp = min(free, key=lambda p: math.hypot(body["x"] - p.x,
+                                                            body["y"] - p.y))
+                    tags[t] = sp.drop
+                    body.update(x=sp.x, y=sp.y, rot=sp.rot)
+            body["carrying"] = None
+    return view()
+
+
+def _said(action_id, label) -> str:
+    """A button label as a sentence, for the status line and the queue, where
+    there is no GO TO / PICK UP heading above it: "Go to Slicing (2a)"."""
+    verb, _ = parse(action_id)
+    return {"GOTO": "Go to ", "PICK": "Pick up "}.get(verb, "") + label
+
+
+def legal_after(obs, state, me, plan=()) -> list[str]:
+    """What `me` could start once `plan` has run -- what a click may queue."""
+    return legal(project(obs, state, me, plan), state, me)
+
+
+# --- Clicks on the map -------------------------------------------------------------
+
+def resolve(target, obs, state, me, plan=()) -> tuple[list[str], str]:
+    """What a click on the map means, once `plan` has run: (action ids, note).
+
+        item:<tag>       PICK it -- or nothing, with why ("hands full")
+        station:<stype>  hands empty then: GOTO it. Holding something then:
+                         GOTO it and PLACE, the usual meaning of "take it
+                         there"; just GOTO, with a note, if it will be full.
+
+    One click can so give two actions; they are logged together as one click.
+    """
+    kind, _, arg = str(target).partition(":")
+    after = project(obs, state, me, plan)
+    body = (after.get("bodies") or {}).get(me)
+    if body is None:
+        return [], "no body"
+    if kind == "item":
+        try:
+            pick = f"PICK:{int(arg)}"
+        except ValueError:
+            return [], f"no item {arg!r}"
+        if pick in legal(after, state, me):
+            return [pick], ""
+        if body.get("carrying") is not None:
+            return [], "hands full"
+        return [], "can't reach that"
+    if kind == "station" and arg in SPOTS:
+        go = f"GOTO:{arg}"
+        if body.get("carrying") is None:
+            return [go], ""
+        if PLACE in legal_after(obs, state, me, list(plan) + [go]):
+            return [go, PLACE], ""
+        return [go], f"{STATION_NAME[arg]} is full"
+    return [], f"nothing to do with {target!r}"
+
+
+# px from an item's centre to its marker: top right, inside its own tile, so
+# it clears both its tag badge and the next item's (board items sit 63 apart).
+MARK_OFFSET = (13.0, -22.0)
+
+
+def markers(obs, state, me, plan, running) -> list[list]:
+    """Where each step of `plan` happens, for numbered markers on the map:
+    [[n, x, y], ...] in config px. n is 0 for the running action and then
+    1, 2, ... down the queue (the panel's UP NEXT numbers). PICK marks the
+    item, GOTO the spot the body will stand on, PLACE where the item lands."""
+    out = []
+    for i, a in enumerate(plan):
+        n = i if running else i + 1
+        verb, arg = parse(a)
+        before = project(obs, state, me, plan[:i])
+        pos = {t: (x, y) for t, x, y in before.get("tags") or ()}
+        pt = None
+        if verb == "PICK" and int(arg) in pos:
+            # On the item's top-right corner: the tag badge has the other one
+            # and the art the middle.
+            x, y = pos[int(arg)]
+            pt = (x + MARK_OFFSET[0], y + MARK_OFFSET[1])
+        elif verb == "GOTO" and arg in SPOTS:
+            pt = (SPOTS[arg][0].x, SPOTS[arg][0].y)
+        elif verb == "PLACE":
+            held = ((before.get("bodies") or {}).get(me) or {}).get("carrying")
+            after = project(obs, state, me, plan[:i + 1])
+            pt = {t: (x, y) for t, x, y in after.get("tags") or ()}.get(held)
+        if pt is not None:
+            out.append([n, round(pt[0], 1), round(pt[1], 1)])
+    return out
+
+
+def panel(obs, state, me, current=None, status="idle", reason="",
+          queue=(), notice=None) -> dict:
+    """What the Godot panel shows for one body; rides on the state reply.
+
+    The buttons offered are what will be possible after the running action
+    and everything queued behind it, so a click can line up the next step:
+    with PICK:2 and GOTO:2a queued, PLACE is already on offer. Each queued
+    entry is labelled as it will read when its turn comes. `markers` puts the
+    same plan on the map; `notice` ({text, target}) says why a click just did
+    nothing, for a moment.
+    """
+    queue = list(queue)
+    running = status == "running" and current is not None
+    plan = ([current] if running else []) + queue
+    after = project(obs, state, me, plan)
+    ids = legal(after, state, me)
+    lab = labels(after, state, me, ids)
+    col = colors(after, state, me, ids)
+    # Labelled as of now, apart from the buttons: the same id can be both
+    # running and on offer again later (PICK:2 now, and again once placed).
+    cur_label = _said(current, labels(obs, state, me, [current]).get(current, current)) \
+        if current is not None else ""
+    q_labels, q_colors = [], []
+    for i, a in enumerate(queue):
+        at = project(obs, state, me, plan[:len(plan) - len(queue) + i])
+        q_labels.append(_said(a, labels(at, state, me, [a]).get(a, a)))
+        q_colors.append(colors(at, state, me, [a]).get(a, ""))
+    return {"legal": ids, "labels": lab, "colors": col,
+            "current": current, "current_label": cur_label,
+            "status": status, "reason": reason,
+            "queue": queue, "queue_labels": q_labels, "queue_colors": q_colors,
+            "queue_max": QUEUE_MAX,
+            "markers": markers(obs, state, me, plan, running),
+            "notice": notice or {}}

@@ -38,16 +38,41 @@ executor in Python walks, turns and grabs for them:
 | `PLACE` | put what you hold down on a free spot of the station you're at |
 | `STOP` | cancel and stand still |
 
-Only actions possible right now are shown, always in the same order and never
-ranked, so the choices recorded are the player's. A click while an action is
-running replaces it. The status line says what is running and why one failed
-(item taken by the partner, out of reach, station full, blocked).
+Buttons always appear in the same order and are never ranked, so the choices
+recorded are the player's. The status line says what is running and why one
+failed (item taken by the partner, out of reach, station full, blocked).
+
+**Queueing.** A click while an action runs goes into a queue (up to 5,
+`macro.QUEUE_MAX`), listed under "UP NEXT" with an x to remove each entry.
+When one action finishes the next starts at once. **Shift-click** does an
+action now, dropping the queue; **STOP** stops and clears everything. The
+buttons offered are what will be possible once everything ahead has run
+(`macro.legal_after`): with PICK #2 and GO TO Slicing queued, PLACE is
+already there. If a queued action fails, the rest of the queue is dropped,
+since later steps assumed it worked.
+
+**Clicking the map.** You can also click things in the arena; a click there
+queues the same way a button does (Shift for now):
+
+| click | queues |
+|---|---|
+| an item | PICK UP it, or nothing (it blinks red, the panel says why) if your hands will be full |
+| a station or the board, hands empty | GO TO it |
+| a station or the board, holding something | GO TO it **and** PLACE, as one click; just GO TO if it will be full |
+
+What a click means is decided by the server against your queue
+(`macro.resolve`), so it follows the same rules as the buttons. Hovering on
+the map lights the item or station in cyan and tints its button in the panel.
+The queue is drawn on the map too (`macro.markers`): a cyan play sign where
+the running action happens, then 1, 2, 3 at each queued step (the item, the
+spot you'll stand on, where the item will land), the same numbers as UP NEXT.
 
 `macro.py` owns the action list (`VOCAB`), what's legal (`legal()`), and the
 geometry: where a body stands at each station and where a placed item lands
 (a few slots per station, so items don't stack). `executor.py` drives a body
 through one action: it plans a path around the solid table, then steers
-with the same turn-then-drive the bots use. One panel for now, so one player
+with the same turn-then-drive the bots use. Its `Controller` holds the queue
+in front of that. One panel for now, so one player
 clicks; the other plays keys or is a bot.
 
 ## Bots
@@ -91,9 +116,13 @@ The seed drives every random draw (orders, item variants), so seed + obs
 rebuild each state exactly; `replay` checks that. `--no-log` turns it off,
 `--seed N` fixes the seed.
 
-Schema 2 adds two fields to `obs` for click-to-act and macro-bot bodies:
-`choices` (the action started on that tick) and `macro` (what the executor is
-doing: action, status, reason). The header marks those bodies
+Schema 2 adds two fields to `obs` for click-to-act and macro-bot bodies.
+`choices` holds the queue ops applied on that tick (`add` / `now` /
+`remove` / `clear`), each click with the plan it was queued behind, the
+`actions` it became (two for a map click that meant GO TO + PLACE), the map
+`target` if any, and `via` (panel / map / bot). `macro`
+says what the body is doing: action, status, reason, queue, and `started`,
+the action begun that tick. The header marks those bodies
 `control: actions`. Schema 1 logs still read and replay.
 
 ## Training data
@@ -125,6 +154,18 @@ read back out of its grabs, marked `inferred`: a pick-up is `PICK:t`, and a
 put-down on a station is `GOTO:<station>` then `PLACE`. So keyboard rounds
 already on disk become decision-level data too. Their timing is approximate:
 a keyboard log can't say when the player decided.
+
+With queueing, a decision has two times. `--decision-time click` (the
+default) dates each action by its click, with the mask judged as it was
+offered then, after the queue ahead of it. That's when the person decided,
+and it includes clicks later removed or replaced. `--decision-time start`
+dates only the actions that actually ran, by when each began: what an agent
+choosing one step at a time would face.
+
+Each macro example also has `via` (panel, map, bot or inferred; empty with
+`--decision-time start`) and `click`: rows with the same click number, within
+an episode and player, came from one click, which is how a map click's
+GO TO + PLACE stays recognisable as a single decision.
 
 A learned policy builds its input with `dataset.featurize(obs, state, me)`
 inside `act()`, the same function the dataset used.

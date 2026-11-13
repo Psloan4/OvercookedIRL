@@ -21,7 +21,7 @@ import socket
 
 from bridge import macro
 from bridge.engine import Engine, client_config
-from bridge.executor import Executor
+from bridge.executor import Controller, ops
 from bridge.logger import DEFAULT_DIR, GameLogger
 from bridge.protocol import HOST, PORT, LineReader, encode
 
@@ -72,7 +72,7 @@ def handle(conn, addr, debug=False, logger=None, seed=None, players=PLAYERS,
     reader = LineReader()
     ticks = 0
     game_seconds = client_config()["game_seconds"]
-    executors = {name: Executor(name) for name in players
+    executors = {name: Controller(name) for name in players
                  if name in clickers or (name in bots and is_macro(bots[name]))}
     # Which bodies Godot spawns; the rules don't care how many there are.
     # Clicked bodies are driven like bots -- by the commands on each reply.
@@ -87,38 +87,47 @@ def handle(conn, addr, debug=False, logger=None, seed=None, players=PLAYERS,
     def step(obs):
         """Rules, then decisions, then the log line, then the reply.
 
-        obs["choices"] arrives from Godot for clicked bodies; macro bots' picks
-        are added to it here, and obs["macro"] records what each executor is
-        doing after this tick, so a log line holds every decision with the tick
-        it was made on. Neither is an engine input, so replay is unaffected.
+        obs["choices"] arrives from Godot for clicked bodies as a list of queue
+        ops (executor.Controller); macro bots' picks join it as "now" ops. The
+        logged choices are the ops as applied (with the plan each was clicked
+        behind), and obs["macro"] records each body's action, status, queue
+        and any action started this tick -- so a log holds every decision at
+        both the tick it was clicked and the tick it began. Neither is an
+        engine input, so replay is unaffected.
         """
         snapshot = engine.tick(obs["now"], obs["tags"], obs["players"])
         commands = {}
-        choices = {p: c for p, c in (obs.get("choices") or {}).items()
-                   if p in clickers and c}
-        # Macro bots see what every executor is doing as of the last tick.
+        incoming = {p: ops(c) for p, c in (obs.get("choices") or {}).items()
+                    if p in clickers}
+        # Macro bots see what every body is doing as of the last tick.
         obs.pop("macro", None)
         status = {p: ex.snapshot() for p, ex in executors.items()}
         for name, bot in bots.items():
             if name in executors:
                 pick = (bot.act({**obs, "macro": status}, snapshot) or {}).get("action")
                 if pick:
-                    choices[name] = pick
+                    incoming[name] = [{"op": "now", "action": pick, "via": "bot"}]
             else:
                 commands[name] = command(bot.act(obs, snapshot))
-        for name, pick in choices.items():
-            if pick not in macro.INDEX:
-                print(f"[bridge] {name}: unknown action {pick!r}")
-                continue
-            executors[name].start(pick)
+        applied = {}
+        for name, todo in incoming.items():
+            done = [executors[name].apply(op, obs, snapshot) for op in todo]
+            for d in done:
+                if d.get("dropped"):
+                    print(f"[bridge] {name}: {d['op']} {d.get('target') or d.get('actions')!r} "
+                          f"ignored ({d['dropped']})")
+            if done:
+                applied[name] = done
         for name, ex in executors.items():
             commands[name] = command(ex.step(obs))
-        if choices:
-            obs["choices"] = choices
+        if applied:
+            obs["choices"] = applied
         else:
             obs.pop("choices", None)
         if executors:
             obs["macro"] = {p: ex.snapshot() for p, ex in executors.items()}
+            for ex in executors.values():
+                ex.end_tick()
         if logger:
             logger.tick(obs, snapshot)
         # Commands ride on the reply rather than in the snapshot, so the
@@ -130,7 +139,9 @@ def handle(conn, addr, debug=False, logger=None, seed=None, players=PLAYERS,
         if clickers:
             reply["panel"] = {
                 p: macro.panel(obs, snapshot, p, executors[p].current,
-                               executors[p].status, executors[p].reason)
+                               executors[p].status, executors[p].reason,
+                               executors[p].queue,
+                               executors[p].current_notice(obs["now"]))
                 for p in clickers}
         return snapshot, reply
 

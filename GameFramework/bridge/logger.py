@@ -9,8 +9,11 @@ One gzipped JSONL file per round. Lines, by "kind":
 obs carries the engine inputs (now, tags, players) and, from Godot, the
 per-player "bodies" and "inputs" the engine ignores but imitation needs.
 Schema 2 adds, for click-to-act and macro-bot bodies, "choices" ({player:
-action id} started this tick) and "macro" ({player: {action, status,
-reason}}, the executor after this tick); see bridge.macro.
+[queue op, ...]} applied this tick, each click with the plan it was queued
+behind, the actions it became, its map target if any and where it came
+from) and "macro" ({player: {action, status, reason, queue, started}},
+after this tick); see bridge.executor.Controller. Early schema-2 logs hold a
+bare action id in "choices" and no queue; readers accept both.
 Seed + obs is enough to rebuild every state; see bridge.replay.
 """
 

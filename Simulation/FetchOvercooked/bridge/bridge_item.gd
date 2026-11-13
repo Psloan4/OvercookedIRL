@@ -40,6 +40,7 @@ const HALO := Color("#22d3ee")
 const HALO_PAD := 13.0
 const HALO_SECONDS := 0.8
 const HALO_SCALE := 1.15           # the item swells a little while lit
+const FLASH := Color("#ef4444")    # a click on it that couldn't be queued
 
 # Matched to QProgressBar#ScanBar in style.py.
 const BAR_TRACK := Color(0, 0, 0, 0.18)
@@ -67,7 +68,10 @@ var _bar: Panel
 var _fill: Panel
 var _fill_style: StyleBoxFlat
 var _halo: Panel
+var _halo_style: StyleBoxFlat
 var _halo_clock := 0.0
+var _lit := false
+var _flash: Tween
 
 
 static func _texture_for(path: String) -> Texture2D:
@@ -97,6 +101,7 @@ func setup(tag_id: int, item_kind: String,
 	_halo.size = halo_size
 	_halo.position = -halo_size * 0.5
 	var hs := StyleBoxFlat.new()
+	_halo_style = hs
 	hs.bg_color = HALO
 	hs.set_corner_radius_all(TILE_RADIUS + int(HALO_PAD))
 	_halo.add_theme_stylebox_override("panel", hs)
@@ -222,12 +227,41 @@ func set_ring(color_hex: String, is_ready: bool) -> void:
 
 ## Pulse the cyan halo -- the panel's button for this item is hovered.
 func set_highlight(on: bool) -> void:
+	if on == _lit:
+		return
+	_lit = on
+	if _flash != null and _flash.is_running():
+		return              # the flash puts the halo back when it ends
+	_halo_style.bg_color = HALO
 	_halo.visible = on
 	_halo_clock = 0.0
 	_halo.modulate.a = 1.0
 	# Drawing only: position, and so what the engine sees, is untouched.
 	scale = Vector2.ONE * (HALO_SCALE if on else 1.0)
 	set_process(on)
+
+
+## Blink red: a click on this item couldn't be queued (hands full, say).
+func flash() -> void:
+	if _flash != null:
+		_flash.kill()
+	set_process(false)
+	_halo_style.bg_color = FLASH
+	_halo.visible = true
+	_halo.modulate.a = 1.0
+	_flash = create_tween()
+	for i in 2:
+		_flash.tween_property(_halo, "modulate:a", 0.15, 0.15)
+		_flash.tween_property(_halo, "modulate:a", 1.0, 0.15)
+	_flash.tween_callback(_end_flash)
+
+
+func _end_flash() -> void:
+	_halo_style.bg_color = HALO
+	_halo.visible = _lit
+	_halo.modulate.a = 1.0
+	scale = Vector2.ONE * (HALO_SCALE if _lit else 1.0)
+	set_process(_lit)
 
 
 # Halo alpha 1.0 -> 0.55 -> 1.0: always clearly lit, still visibly alive.

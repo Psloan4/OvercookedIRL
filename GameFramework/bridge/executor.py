@@ -285,6 +285,151 @@ class Executor:
         return {"throttle": 0.0, "turn": 0.0}
 
 
+def ops(raw) -> list[dict]:
+    """A body's entry in obs["choices"], as a list of ops. Godot sends a list
+    of {"op", "action"/"index"}; a bare action id (macro bots, schema-2 logs
+    from before queueing) means "now"."""
+    if not raw:
+        return []
+    if isinstance(raw, str):
+        return [{"op": "now", "action": raw}]
+    if isinstance(raw, dict):
+        return [raw]
+    return list(raw)
+
+
+class Controller:
+    """An Executor plus the queue of actions waiting behind it.
+
+        add     queue an action (or a map target, see apply); starts at once
+                if nothing is running
+        now     drop the queue and start this action (STOP clears everything)
+        remove  take queue[index] out
+        clear   empty the queue, leave the running action alone
+
+    When an action finishes the next one starts the same tick. When one
+    fails, the rest of the queue goes too -- later steps assumed it worked --
+    and the reason says so.
+    """
+
+    def __init__(self, name):
+        self.name = name
+        self.ex = Executor(name)
+        self.queue = []
+        self.started = None         # action begun this tick, for the log
+        self.notice = None          # why the last click did nothing, briefly
+
+    NOTICE_SECONDS = 2.5
+
+    def reset(self):
+        self.ex.reset()
+        self.queue = []
+        self.started = None
+        self.notice = None
+
+    def current_notice(self, now) -> dict | None:
+        """The last notice, while it is fresh enough to show."""
+        n = self.notice
+        if n and now - n["at"] <= self.NOTICE_SECONDS:
+            return {"text": n["text"], "target": n["target"], "at": n["at"]}
+        return None
+
+    @property
+    def current(self):
+        return self.ex.current
+
+    @property
+    def status(self):
+        return self.ex.status
+
+    @property
+    def reason(self):
+        return self.ex.reason
+
+    def pending(self) -> list[str]:
+        """The running action and everything queued, in order."""
+        running = [self.ex.current] if self.ex.status == "running" else []
+        return running + list(self.queue)
+
+    def apply(self, op, obs=None, state=None) -> dict:
+        """Carry out one op; returns it as it should be logged. A queued or
+        immediate action is logged with `queue`, the plan it was clicked
+        behind, so its legality can be judged as the player saw it.
+
+        An add/now op names either an `action` (panel buttons, bots) or a
+        map `target` ("item:2", "station:2a"), which macro.resolve turns into
+        one or two actions against the plan it lands behind -- obs and state
+        are needed for that. Both are logged as `actions`, together, so a
+        GO TO + PLACE from one click stays one click. `via` (panel / map /
+        bot) is kept as given. A click that does nothing leaves a `notice`.
+        """
+        kind = op.get("op", "now")
+        entry = {"op": kind}
+        if op.get("via"):
+            entry["via"] = op["via"]
+        if kind in ("add", "now"):
+            busy = self.ex.status == "running" or bool(self.queue)
+            behind = self.pending() if kind == "add" and busy else []
+            note = ""
+            if op.get("target") is not None:
+                entry["target"] = op["target"]
+                actions, note = macro.resolve(op["target"], obs or {}, state or {},
+                                              self.name, behind)
+            else:
+                actions = [op.get("action")]
+            entry["actions"] = actions
+            entry["queue"] = behind
+            if note:
+                entry["note"] = note
+            if not actions or any(a not in macro.INDEX for a in actions):
+                entry["dropped"] = note or "unknown action"
+            elif kind == "now" or not busy:
+                self.queue = list(actions[1:])
+                self._start(actions[0])
+            elif len(self.queue) + len(actions) > macro.QUEUE_MAX:
+                entry["dropped"] = "queue full"
+            else:
+                self.queue.extend(actions)
+            shown = entry.get("dropped") or note
+            if shown:
+                self.notice = {"text": shown, "target": op.get("target"),
+                               "at": (obs or {}).get("now", 0.0)}
+        elif kind == "remove":
+            i = int(op.get("index", -1))
+            if 0 <= i < len(self.queue):
+                entry["index"] = i
+                entry["action"] = self.queue.pop(i)
+            else:
+                entry["dropped"] = "no such entry"
+        elif kind == "clear":
+            self.queue = []
+        else:
+            entry["dropped"] = "unknown op"
+        return entry
+
+    def _start(self, action):
+        self.ex.start(action)
+        self.started = action
+
+    def step(self, obs) -> dict:
+        cmd = self.ex.step(obs)
+        if self.ex.status == "failed" and self.queue:
+            self.ex.reason += f" (dropped {len(self.queue)} queued)"
+            self.queue = []
+        elif self.ex.status in ("done", "idle") and self.queue:
+            self._start(self.queue.pop(0))
+            cmd = self.ex.step(obs)
+        return cmd
+
+    def snapshot(self) -> dict:
+        """What the log records per tick (obs["macro"])."""
+        return {**self.ex.snapshot(), "queue": list(self.queue),
+                "started": self.started}
+
+    def end_tick(self):
+        self.started = None
+
+
 def _turn(err):
     """Proportional turn with a floor, so small errors still close."""
     t = _clamp(err * 2.5)

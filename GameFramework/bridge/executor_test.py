@@ -228,6 +228,93 @@ def main():
     ok &= check(good and w.state["points"] > 0,
                 f"burger delivered, {w.state['points']} points")
 
+    print("queued actions")
+    from bridge.executor import Controller
+
+    def drive(w, c, limit=30.0):
+        obs = w.observe()
+        t0 = w.now
+        while (c.status == "running" or c.queue) and w.now - t0 < limit:
+            w.apply("p1", c.step(obs))
+            c.end_tick()
+            obs = w.tick()
+        return w.now - t0
+
+    w = World()
+    c = Controller("p1")
+    offered = macro.panel(w.observe(), w.state, "p1")["legal"]
+    for a in ("PICK:2", "GOTO:2a", "PLACE"):
+        c.apply({"op": "add", "action": a})
+        offered = macro.panel(w.observe(), w.state, "p1", c.current, c.status,
+                              c.reason, c.queue)["legal"]
+        if a == "GOTO:2a":
+            ok &= check(macro.PLACE in offered,
+                        "PLACE offered once PICK + GOTO are queued")
+    secs = drive(w, c)
+    x, y = w.items[2]
+    ok &= check(c.status == "done" and macro.where(x, y) == "2a",
+                f"three clicks queued at once -> #2 on Slicing in {secs:.1f}s")
+
+    w = World()
+    c = Controller("p1")
+    for a in ("PICK:2", "PICK:3", "GOTO:1"):
+        c.apply({"op": "add", "action": a})
+    drive(w, c)
+    ok &= check(c.status == "failed" and not c.queue
+                and "dropped 1 queued" in c.reason,
+                f"a failed step drops the rest: {c.current} {c.reason!r}")
+
+    w = World()
+    c = Controller("p1")
+    c.apply({"op": "add", "action": "GOTO:3"})
+    c.apply({"op": "add", "action": "GOTO:2b"})
+    obs = w.observe()
+    for _ in range(20):
+        w.apply("p1", c.step(obs))
+        obs = w.tick()
+    e = c.apply({"op": "now", "action": "GOTO:1"})
+    drive(w, c)
+    ok &= check(e["queue"] == [] and macro.station_at(w.bodies["p1"].obs()) == "1",
+                "'now' replaces the running action and the queue")
+
+    c = Controller("p1")
+    for a in ("GOTO:1",) * (macro.QUEUE_MAX + 2):
+        e = c.apply({"op": "add", "action": a})
+    ok &= check(len(c.queue) == macro.QUEUE_MAX and e.get("dropped") == "queue full",
+                f"queue caps at {macro.QUEUE_MAX}")
+    e = c.apply({"op": "remove", "index": 0})
+    ok &= check(len(c.queue) == macro.QUEUE_MAX - 1 and e["action"] == "GOTO:1",
+                "remove takes an entry out")
+
+    print("clicks on the map")
+    w = World()
+    c = Controller("p1")
+    obs = w.observe()
+    e1 = c.apply({"op": "add", "target": "item:2", "via": "map"}, obs, w.state)
+    e2 = c.apply({"op": "add", "target": "station:2a", "via": "map"}, obs, w.state)
+    ok &= check(e1["actions"] == ["PICK:2"] and e2["actions"] == ["GOTO:2a", "PLACE"]
+                and e2["via"] == "map",
+                f"item then station while holding -> {e1['actions']} + {e2['actions']}")
+    p = macro.panel(obs, w.state, "p1", c.current, c.status, c.reason, c.queue)
+    ok &= check([m[0] for m in p["markers"]] == [0, 1, 2],
+                f"markers for running + 2 queued: {p['markers']}")
+    drive(w, c)
+    x, y = w.items[2]
+    ok &= check(macro.where(x, y) == "2a", "two map clicks put #2 on Slicing")
+
+    w = World()
+    c = Controller("p1")
+    obs = w.observe()
+    c.apply({"op": "add", "target": "item:2", "via": "map"}, obs, w.state)
+    e = c.apply({"op": "add", "target": "item:3", "via": "map"}, obs, w.state)
+    n = c.current_notice(obs["now"])
+    ok &= check(e.get("dropped") == "hands full" and n and n["target"] == "item:3",
+                f"item click with full hands: dropped, notice {n and n['text']!r}")
+    e = c.apply({"op": "add", "target": "station:1", "via": "map"}, obs, w.state)
+    ok &= check(e["actions"] == ["GOTO:1", "PLACE"], "station after a pick -> go + place")
+    e = c.apply({"op": "add", "target": "station:2b", "via": "map"}, obs, w.state)
+    ok &= check(e["actions"] == ["GOTO:2b"], "station with empty hands -> just go")
+
     print("Planner bot, one full round")
     from bridge.bots import Planner
     w = World()

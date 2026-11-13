@@ -40,6 +40,7 @@ import os
 import numpy as np
 
 from bridge import logger, macro
+from bridge.executor import ops as executor_ops
 from bridge.engine import FOOD_TAGS
 from config import (COMBINATIONS, COMPLETE_STATES, GAME_SECONDS,
                     ICE_CREAM_FLAVORS, PLAYER_ZONES, RECIPIES, STATION_DEFS,
@@ -235,9 +236,11 @@ def from_log(path, every=1, include_bots=False):
 
 # --- Decision-level (macro) labels ----------------------------------------------
 
-def _mask(obs, state, me, chosen) -> np.ndarray:
+def _mask(obs, state, me, chosen, plan=()) -> np.ndarray:
+    """What was on offer: legal once `plan` (what was running and queued when
+    the click was made) has run, as the panel showed it."""
     m = np.zeros(len(macro.VOCAB), dtype=bool)
-    for a in macro.legal(obs, state, me):
+    for a in macro.legal_after(obs, state, me, plan):
         m[macro.INDEX[a]] = True
     # The click was made against the panel a frame or two earlier (and an
     # inferred one against no panel at all), so the action taken always
@@ -246,14 +249,47 @@ def _mask(obs, state, me, chosen) -> np.ndarray:
     return m
 
 
-def _clicked(ticks, me):
-    """[(index into ticks, action id)] from a log's recorded choices."""
-    return [(k, l["obs"]["choices"][me]) for k, (_, l) in enumerate(ticks)
-            if me in (l["obs"].get("choices") or {})]
+def _clicked(ticks, me, when="click", kind="human"):
+    """[(index into ticks, action id, plan, via, click)] from a log's choices.
+
+    when="click": one per action clicked (queued or done now), on the tick of
+    the click, with the plan it was queued behind -- the moment the player
+    decided. A map click that meant GO TO + PLACE gives two, sharing `click`
+    (the second planned behind the first). when="start": one per action
+    begun, on the tick it began, with no plan -- the moment an agent acting
+    one step at a time would decide; `via` is then unknown (""). Logs from
+    before queueing record no starts; there a click was a start.
+
+    via is where the click came from: "panel", "map" or "bot" (older logs
+    don't say: "panel" for a person, "bot" for a bot).
+    """
+    out = []
+    click = 0
+    default_via = "bot" if kind == "bot" else "panel"
+    for k, (_, l) in enumerate(ticks):
+        o = l["obs"]
+        m = (o.get("macro") or {}).get(me) or {}
+        if when == "start" and "started" in m:
+            if m["started"]:
+                out.append((k, m["started"], (), "", click))
+                click += 1
+            continue
+        for op in executor_ops((o.get("choices") or {}).get(me)):
+            if op.get("op", "now") not in ("add", "now") or op.get("dropped"):
+                continue
+            actions = op.get("actions") or ([op["action"]] if op.get("action") else [])
+            plan = tuple(op.get("queue", ()))
+            for j, a in enumerate(actions):
+                out.append((k, a, plan + tuple(actions[:j]),
+                            op.get("via", default_via), click))
+            if actions:
+                click += 1
+    return out
 
 
 def _inferred(ticks, me):
-    """[(index into ticks, action id)] read back out of a keyboard round.
+    """[(index into ticks, action id, (), "inferred", event)] read back out of
+    a keyboard round.
 
     Every grab that changes what the body holds is an event: picking up #t
     is PICK:t; a put-down that lands on a station is GOTO:<station> then
@@ -272,33 +308,36 @@ def _inferred(ticks, me):
         after = ((nxt.get("bodies") or {}).get(me) or {}).get("carrying")
         if before == after:
             continue
+        event = len({e[4] for e in out})
         if before is None:
-            out.append((since, f"PICK:{after}"))
+            out.append((since, f"PICK:{after}", (), "inferred", event))
         else:
             pos = {t: (x, y) for t, x, y in nxt.get("tags") or ()}
             s = macro.where(*pos[before]) if before in pos else None
             if s is not None:
-                out.append((since, f"GOTO:{s}"))
-                out.append((k, macro.PLACE))
+                out.append((since, f"GOTO:{s}", (), "inferred", event))
+                out.append((k, macro.PLACE, (), "inferred", event))
         since = k + 1
     return out
 
 
-def from_log_macro(path, include_bots=False):
-    """(header, {player: (X, A, M, ticks, inferred)}) for one log, one example
-    per decision. Click-to-act bodies give their recorded choices; keyboard
-    bodies give decisions inferred from their grabs (inferred=1). Bots are
-    left out unless include_bots."""
+def from_log_macro(path, include_bots=False, when="click"):
+    """(header, {player: (X, A, M, ticks, inferred, via, click)}) for one log,
+    one example per decision. Click-to-act bodies give their recorded choices
+    (dated by `when`, see _clicked); keyboard bodies give decisions inferred
+    from their grabs (inferred=1). Bots are left out unless include_bots.
+    via and click say where each came from and which ones one click made."""
     header, ticks = _load(path)
     roster = header.get("players", {})
     out = {}
     for me in roster:
-        if roster[me].get("kind") == "bot" and not include_bots:
+        kind = roster[me].get("kind")
+        if kind == "bot" and not include_bots:
             continue
         live = roster[me].get("control") == "actions"
-        events = _clicked(ticks, me) if live else _inferred(ticks, me)
-        X, A, M, T = [], [], [], []
-        for k, a in events:
+        events = _clicked(ticks, me, when, kind) if live else _inferred(ticks, me)
+        X, A, M, T, V, C = [], [], [], [], [], []
+        for k, a, plan, via, click in events:
             if a not in macro.INDEX:
                 continue
             i, l = ticks[k]
@@ -306,23 +345,28 @@ def from_log_macro(path, include_bots=False):
                 continue
             X.append(featurize(l["obs"], l["state"], me))
             A.append(macro.INDEX[a])
-            M.append(_mask(l["obs"], l["state"], me, a))
+            M.append(_mask(l["obs"], l["state"], me, a, plan))
             T.append(i)
+            V.append(via)
+            C.append(click)
         if X:
             out[me] = (np.stack(X), np.asarray(A, dtype=np.int32), np.stack(M),
                        np.asarray(T, dtype=np.int32),
-                       np.full(len(X), not live, dtype=bool))
+                       np.full(len(X), not live, dtype=bool),
+                       np.asarray(V), np.asarray(C, dtype=np.int32))
     return header, out
 
 
-def build(paths, every=1, include_bots=False, strict_rules=False, labels="motor"):
+def build(paths, every=1, include_bots=False, strict_rules=False, labels="motor",
+          when="click"):
     """Stacks every log's examples. Returns the arrays np.savez writes."""
     current = logger.rules_hash()
     X, A, M, E, P, T, I, files, skipped = [], [], [], [], [], [], [], [], []
+    V, C = [], []
     for path in paths:
         try:
             if labels == "macro":
-                header, views = from_log_macro(path, include_bots)
+                header, views = from_log_macro(path, include_bots, when)
             else:
                 header, views = from_log(path, every, include_bots)
         except (ValueError, KeyError) as e:
@@ -337,9 +381,11 @@ def build(paths, every=1, include_bots=False, strict_rules=False, labels="motor"
         files.append(path)
         for me, view in views.items():
             if labels == "macro":
-                x, a, m, t, inf = view
+                x, a, m, t, inf, via, click = view
                 M.append(m)
                 I.append(inf)
+                V.append(via)
+                C.append(click)
             else:
                 x, a, t = view
             X.append(x)
@@ -361,10 +407,17 @@ def build(paths, every=1, include_bots=False, strict_rules=False, labels="motor"
         "features": np.asarray(FEATURES),
         "files": np.asarray(files), "every": np.int32(every),
         "rules_hash": np.asarray(current), "labels": np.asarray(labels),
+        "decision_time": np.asarray(when),
     }
     if labels == "macro":
         data["mask"] = np.concatenate(M)
         data["inferred"] = np.concatenate(I)
+        # Where each decision came from (panel / map / bot / inferred, "" for
+        # --decision-time start), and which click made it: a map click that
+        # meant GO TO + PLACE gives two rows with one click number. Unique
+        # with episode and player.
+        data["via"] = np.concatenate(V)
+        data["click"] = np.concatenate(C)
         data["actions"] = np.asarray(macro.VOCAB)
     else:
         data["actions"] = np.asarray(ACTIONS)
@@ -382,6 +435,9 @@ if __name__ == "__main__":
                          "macro: one bridge.macro action per decision")
     ap.add_argument("--every", type=int, default=6,
                     help="motor only: keep every Nth tick (default 6: 10/s)")
+    ap.add_argument("--decision-time", default="click", choices=("click", "start"),
+                    help="macro only: date a queued action by its click "
+                         "(default) or by when it began")
     ap.add_argument("--include-bots", action="store_true",
                     help="also learn from bot-driven bodies")
     ap.add_argument("--strict-rules", action="store_true",
@@ -391,7 +447,8 @@ if __name__ == "__main__":
                                                     "*.jsonl.gz")))
     out = a.out or os.path.join(logger.DEFAULT_DIR, "dataset.npz"
                                 if a.labels == "motor" else "macro.npz")
-    data = build(paths, a.every, a.include_bots, a.strict_rules, a.labels)
+    data = build(paths, a.every, a.include_bots, a.strict_rules, a.labels,
+                 a.decision_time)
     np.savez_compressed(out, **data)
     X, A = data["X"], data["A"]
     solo = float((X[:, FEATURES.index("partner_present")] == 0).mean())

@@ -93,7 +93,7 @@ func send(msg: Dictionary) -> void:
 
 
 # bodies/inputs are for the game log only; the rules ignore them. choices are
-# panel clicks ({player: action id}) for the server's executor to start.
+# panel clicks, {player: [queue op, ...]}, for the server's executor.Controller.
 func observe(now: float, tags: Array, players: Dictionary,
 		bodies: Dictionary = {}, inputs: Dictionary = {},
 		choices: Dictionary = {}) -> void:
