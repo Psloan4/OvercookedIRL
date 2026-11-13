@@ -19,7 +19,8 @@ from __future__ import annotations
 import math
 
 from bridge.engine import FOOD_TAGS, bridge_final_def
-from config import FINAL_STATION_SECTIONS, IDS, STATION_DEFS, TABLE_REGION
+from config import (FINAL_STATION_SECTIONS, IDS, STAGE_COLORS, STATION_COLORS,
+                    STATION_DEFS, TABLE_REGION)
 from actions import NAME_TO_STYPE
 
 # --- Vocabulary -------------------------------------------------------------
@@ -272,9 +273,40 @@ def labels(obs, state, me, ids) -> dict[str, str]:
     return out
 
 
+# cooked_fries goes on to two stations (Plating for fries, Assembling for
+# cheese fries); STAGE_COLORS marks it "green_yellow" and the arena draws a
+# split ring. A button gets one colour, the arena's flat tint for it.
+_SPLIT_COLOR = "#9acd32"
+
+
+def colors(obs, state, me, ids) -> dict[str, str]:
+    """Station colour for each action that involves one, in the colours the
+    arena uses: GOTO and PLACE get their station's (config.STATION_COLORS);
+    PICK gets the station the item goes to next (config.STAGE_COLORS), the
+    same colour as the ring drawn around that item. The button text already
+    says where the item is now. STOP and finished-with items get none."""
+    body = (obs.get("bodies") or {}).get(me) or {}
+    out = {}
+    for a in ids:
+        verb, arg = parse(a)
+        c = None
+        if verb == "GOTO":
+            c = STATION_COLORS.get(arg)
+        elif verb == "PLACE":
+            c = STATION_COLORS.get(station_at(body)) if body else None
+        elif verb == "PICK":
+            c = STAGE_COLORS.get(_item_state(state, int(arg)))
+            if c is not None and not str(c).startswith("#"):
+                c = _SPLIT_COLOR
+        if c:
+            out[a] = c
+    return out
+
+
 def panel(obs, state, me, current=None, status="idle", reason="") -> dict:
     """What the Godot panel shows for one body; rides on the state reply."""
     ids = legal(obs, state, me)
     shown = ids if current is None or current in ids else ids + [current]
     return {"legal": ids, "labels": labels(obs, state, me, shown),
+            "colors": colors(obs, state, me, shown),
             "current": current, "status": status, "reason": reason}

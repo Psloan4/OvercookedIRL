@@ -29,6 +29,11 @@ const FALLBACK_RADIUS := 16.0
 # frame, not table space.
 const PRESENCE_REACH := 70.0
 
+# Board section names sit outside its left edge, this wide.
+const SECTION_LABEL_W := 80.0
+# Hover highlight: cyan, the same as an item's halo, and no station's colour.
+const HIGHLIGHT := Color("#22d3ee")
+
 # Title bar and borders aren't part of the client size, so leave room for
 # them when sizing the window to the arena.
 const WINDOW_CHROME := 80.0
@@ -60,6 +65,8 @@ var _banner: Label
 # ride on the next observe.
 var _panel: BridgeActionsPanel = null
 var _choices: Dictionary = {}
+# stype -> outline Panel over that station, lit while its GO TO is hovered.
+var _station_hl: Dictionary = {}
 
 
 func _ready() -> void:
@@ -101,7 +108,7 @@ func _on_config(config: Dictionary) -> void:
 	var body_radius := FALLBACK_RADIUS
 	for s in config.get("stations", []):
 		_add_region(s["x"], s["y"], s["w"], s["h"], s["color"],
-			"%s %s" % [s["stype"], s["name"]])
+			"%s %s" % [s["stype"], s["name"]], str(s["stype"]))
 		var zone = s.get("player_zone")
 		if zone != null:
 			_gated[zone] = Rect2(_to_world(s["x"], s["y"]),
@@ -191,6 +198,7 @@ func _on_config(config: Dictionary) -> void:
 			_panel = BridgeActionsPanel.new()
 			_panel.player = str(body_name)
 			_panel.chosen.connect(_on_chosen)
+			_panel.hovered.connect(_on_hovered)
 			add_child(_panel)
 	_play = play
 	_fit_window()
@@ -318,7 +326,7 @@ func _spawn_player(prefix: String, at: Vector2, tint: Color,
 
 
 func _add_region(x: float, y: float, w: float, h: float,
-		color_hex: String, label_text: String) -> void:
+		color_hex: String, label_text: String, stype: String = "") -> void:
 	var holder := Node2D.new()
 	holder.position = _to_world(x, y)
 	add_child(holder)
@@ -337,6 +345,9 @@ func _add_region(x: float, y: float, w: float, h: float,
 	label.add_theme_font_size_override("font_size", 13)
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	holder.add_child(label)
+
+	if not stype.is_empty():
+		_station_hl[stype] = _add_highlight(holder, rect.size)
 
 
 func _add_board(rect: Rect2, color_hex: String, sections: Array) -> void:
@@ -359,6 +370,7 @@ func _add_board(rect: Rect2, color_hex: String, sections: Array) -> void:
 	title.add_theme_font_size_override("font_size", 13)
 	title.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	holder.add_child(title)
+	_station_hl["4"] = _add_highlight(holder, rect.size)
 
 	var n := sections.size()
 	if n == 0:
@@ -372,12 +384,60 @@ func _add_board(rect: Rect2, color_hex: String, sections: Array) -> void:
 			divider.color = Color(1.0, 1.0, 1.0, 0.35)
 			divider.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			holder.add_child(divider)
+		# Outside the board's left edge, level with its section: inside, the
+		# names sat on top of the resting blocks.
 		var section_name := Label.new()
 		section_name.text = str(sections[i])
-		section_name.position = Vector2(6.0, sec_h * float(i) + 3.0)
-		section_name.add_theme_font_size_override("font_size", 11)
+		section_name.size = Vector2(SECTION_LABEL_W, 0.0)
+		section_name.position = Vector2(-SECTION_LABEL_W - 8.0,
+			sec_h * (float(i) + 0.5) - 9.0)
+		section_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		section_name.add_theme_font_size_override("font_size", 13)
 		section_name.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		holder.add_child(section_name)
+
+
+# An outline over a station, shown while its GO TO button is hovered.
+func _add_highlight(holder: Node2D, size: Vector2) -> Panel:
+	var hl := Panel.new()
+	hl.size = size
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(HIGHLIGHT, 0.12)
+	sb.border_color = HIGHLIGHT
+	sb.set_border_width_all(5)
+	hl.add_theme_stylebox_override("panel", sb)
+	hl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hl.visible = false
+	holder.add_child(hl)
+	return hl
+
+
+# The panel's pointer is over a button: light up what it refers to -- the
+# item for PICK UP, the station for GO TO, the held item for PLACE.
+func _on_hovered(player: String, action_id: String) -> void:
+	for hl in _station_hl.values():
+		(hl as Panel).visible = false
+	for child in _items_root.get_children():
+		var it := child as BridgeItem
+		if it != null:
+			it.set_highlight(false)
+	var verb := action_id.get_slice(":", 0)
+	var arg := action_id.get_slice(":", 1)
+	var tag := -1
+	if verb == "GOTO" and _station_hl.has(arg):
+		(_station_hl[arg] as Panel).visible = true
+	elif verb == "PICK":
+		tag = int(arg)
+	elif verb == "PLACE":
+		for p in _players:
+			if p.player_name == player and p.carrying != null:
+				tag = p.carrying.tag
+	if tag < 0:
+		return
+	for child in _items_root.get_children():
+		var it := child as BridgeItem
+		if it != null and it.tag == tag:
+			it.set_highlight(true)
 
 # ---------------- round lifecycle ----------------
 

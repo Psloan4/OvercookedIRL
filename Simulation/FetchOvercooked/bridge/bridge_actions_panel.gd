@@ -11,9 +11,13 @@ extends CanvasLayer
 ## Screen space, like the HUD; bridge_map.gd reserves WIDTH on the right.
 
 signal chosen(player: String, action_id: String)
+## The pointer moved onto a button (action_id) or off every button (""), so
+## the map can light up the item or station that button means.
+signal hovered(player: String, action_id: String)
 
 const WIDTH := 260.0
 const PAD := 10.0
+const STRIPE := 7                  # px, the station colour down a button's left edge
 
 # style.py, as the HUD uses it.
 const PAGE := Color("#e9edf5")
@@ -34,6 +38,7 @@ var _lists: Dictionary = {}        # verb -> VBoxContainer
 var _buttons: Dictionary = {}      # action id -> Button
 var _sig := ""
 var _current := ""
+var _hover := ""                   # action id under the pointer, or ""
 var _bold: SystemFont
 
 
@@ -86,18 +91,19 @@ func set_frame(view: Vector2, top: float) -> void:
 func show_panel(p: Dictionary) -> void:
 	var legal: Array = p.get("legal", [])
 	var labels: Dictionary = p.get("labels", {})
+	var colors: Dictionary = p.get("colors", {})
 	var current = p.get("current")
 	_current = "" if current == null else str(current)
 	var status := str(p.get("status", "idle"))
 
-	# Rebuild only when the set of buttons or their text changes.
+	# Rebuild only when the set of buttons, their text or colour changes.
 	var parts: PackedStringArray = []
 	for id in legal:
-		parts.append("%s=%s" % [id, labels.get(id, id)])
+		parts.append("%s=%s=%s" % [id, labels.get(id, id), colors.get(id, "")])
 	var sig := "|".join(parts)
 	if sig != _sig:
 		_sig = sig
-		_rebuild(legal, labels)
+		_rebuild(legal, labels, colors)
 
 	for id in _buttons:
 		var b: Button = _buttons[id]
@@ -121,7 +127,7 @@ func show_panel(p: Dictionary) -> void:
 			_status.add_theme_color_override("font_color", VALUE)
 
 
-func _rebuild(legal: Array, labels: Dictionary) -> void:
+func _rebuild(legal: Array, labels: Dictionary, colors: Dictionary) -> void:
 	for id in _buttons.keys():
 		if id == "STOP":
 			continue
@@ -131,11 +137,18 @@ func _rebuild(legal: Array, labels: Dictionary) -> void:
 		var verb := str(id).get_slice(":", 0)
 		if not _lists.has(verb):
 			continue
-		var b := _button(str(id), str(labels.get(id, id)))
+		var b := _button(str(id), str(labels.get(id, id)), str(colors.get(id, "")))
 		(_lists[verb] as VBoxContainer).add_child(b)
+	# A rebuild frees the hovered button without a mouse_exited; drop its
+	# highlight if that action is gone. If it is still offered, keep it lit.
+	if not _hover.is_empty() and not _buttons.has(_hover):
+		_set_hover("")
 
 
-func _button(id: String, label_text: String) -> Button:
+## color_hex: the station this action involves (macro.colors), drawn as a
+## stripe down the left edge and a faint tint, matching the station's colour
+## in the arena. Empty for STOP and items on the floor.
+func _button(id: String, label_text: String, color_hex: String = "") -> Button:
 	var b := Button.new()
 	b.text = label_text
 	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
@@ -152,14 +165,32 @@ func _button(id: String, label_text: String) -> Button:
 	sb.content_margin_right = 10.0
 	sb.content_margin_top = 6.0
 	sb.content_margin_bottom = 6.0
+	var hover_bg := Color("#dbeafe")
+	if not color_hex.is_empty():
+		var c := Color(color_hex)
+		sb.border_width_left = STRIPE
+		sb.border_color = c
+		sb.bg_color = CARD_BG.lerp(c, 0.12)
+		hover_bg = CARD_BG.lerp(c, 0.30)
 	b.add_theme_stylebox_override("normal", sb)
 	var hover := sb.duplicate() as StyleBoxFlat
-	hover.bg_color = Color("#dbeafe")
+	hover.bg_color = hover_bg
 	b.add_theme_stylebox_override("hover", hover)
 	b.add_theme_stylebox_override("pressed", hover)
 	b.pressed.connect(func() -> void: chosen.emit(player, id))
+	b.mouse_entered.connect(func() -> void: _set_hover(id))
+	b.mouse_exited.connect(func() -> void:
+		if _hover == id:
+			_set_hover(""))
 	_buttons[id] = b
 	return b
+
+
+func _set_hover(id: String) -> void:
+	if id == _hover:
+		return
+	_hover = id
+	hovered.emit(player, id)
 
 
 func _text(t: String, size: int, color: Color) -> Label:
