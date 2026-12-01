@@ -104,8 +104,10 @@ IDS = {
     1: "BURGER",
     2: "CHEESE",
     3: "CHEESE",
-    5: "PIZZA",
-    8: "PIZZA",
+    # Pizza is out of rotation for now (complete_pizza weight is 0), so its
+    # blocks are kept off the table. Uncomment both to bring it back.
+    # 5: "PIZZA",
+    # 8: "PIZZA",
     6: "CONE",
     7: "CONE",
     9: "FRIES",
@@ -159,7 +161,7 @@ COMPLETE_STATES = {
     "complete_fries": 20,
     "ice_cream": 20,
     "complete_cheese_fries": 0,
-    "complete_pizza": 20
+    "complete_pizza": 0, # pizza is out of rotation for now -- tags 5 and 8 are commented out in IDS too
 }
 
 #List of ice cream flavors -- used so that all ice cream can be counted as complete and the random flavor is just for fun

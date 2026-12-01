@@ -1,16 +1,16 @@
 {
   "weights": {
-    "deliver_ordered": 200.0,
-    "deliver_unordered": -40.9,
-    "combine_ready": 161.6,
-    "combine_waiting": 150.0,
-    "progress_ordered": 36.8,
-    "progress_idle": 15.5,
-    "trash": 33.6,
-    "wait_holding": 112.3,
-    "wait_resetting": 49.6,
-    "wait_start_work": 130.0
+    "deliver_ordered": 141.2,
+    "deliver_unordered": -76.6,
+    "combine_ready": 34.3,
+    "combine_waiting": -38.9,
+    "progress_ordered": 99.2,
+    "progress_idle": -22.9,
+    "trash": 3.2,
+    "wait_holding": 63.7,
+    "wait_resetting": 65.3,
+    "wait_start_work": 67.3
   },
-  "train": 43.57142857142857,
-  "holdout": 40.714285714285715
+  "train": 57.142857142857146,
+  "holdout": 47.857142857142854
 }
