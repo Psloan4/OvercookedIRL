@@ -8,6 +8,15 @@ extends Node2D
 ##
 ## Godot world units == config.py's full-frame pixel coords (identity), so a
 ## station rect is used verbatim. Change WORLD_SCALE to rescale.
+##
+## The same scene runs three ways (GameFramework/bridge/NETWORK.md):
+##   local       the whole game in this window, against bridge.server
+##   -- --sim    a networked game's simulation: moves the bodies and runs the
+##               clock, usually with no window; rounds start when the server
+##               says every player is ready
+##   -- --join   a player's window in a networked game: draws what the sim
+##               reports, shows this player's click panel and sends the clicks.
+##               Also --host=IP --port=N, and optionally --name=ID.
 
 const WORLD_SCALE := 1.0
 const ORIGIN := Vector2(130, 30)
@@ -39,6 +48,9 @@ const HIGHLIGHT := Color("#22d3ee")
 const WINDOW_CHROME := 80.0
 
 enum Round { IDLE, RUNNING, ENDED }
+enum Mode { LOCAL, SIM, VIEW }
+
+const SEAT_COLOR := {"p1": "blue", "p2": "orange"}
 
 @export var client: BridgeClient
 
@@ -58,6 +70,14 @@ var _final_score := 0
 # `godot ... -- --autostart` starts the first round as soon as the server is
 # up, with no Enter -- for headless runs and bot-only data collection.
 var _autostart := "--autostart" in OS.get_cmdline_user_args()
+var _mode: int = Mode.LOCAL
+# Player windows only: which body is ours, and what the game is waiting for.
+var _seat := ""
+var _lobby_text := "Connecting to the game..."
+# The sim belongs to its game server: with no server for this long it quits,
+# so a server that was killed outright doesn't leave it running.
+const SIM_ORPHAN_SECONDS := 15.0
+var _orphaned := 0.0
 
 var _hud: BridgeHud
 var _banner: Label
@@ -83,6 +103,9 @@ func _ready() -> void:
 		add_child(client)
 	client.config_received.connect(_on_config)
 	client.state_received.connect(_on_state)
+	client.message_received.connect(_on_message)
+	client.link_changed.connect(_on_link)
+	_read_mode()
 
 	_items_root = Node2D.new()
 	_items_root.name = "Items"
@@ -99,6 +122,23 @@ func _to_world(x: float, y: float) -> Vector2:
 	return ORIGIN + Vector2(x, y) * WORLD_SCALE
 
 
+# --sim / --join on the command line; neither is the local game. The hello is
+# how a networked game's server tells the two apart.
+func _read_mode() -> void:
+	var args := OS.get_cmdline_user_args()
+	if "--sim" in args:
+		_mode = Mode.SIM
+		client.hello = {"type": "hello", "role": "sim"}
+		# No window to pace the frames, so cap them rather than spin a core.
+		Engine.max_fps = 60
+	elif "--join" in args:
+		_mode = Mode.VIEW
+		client.hello = {"type": "hello", "role": "player"}
+		for arg in args:
+			if arg.begins_with("--name="):
+				client.hello["name"] = arg.get_slice("=", 1)
+
+
 # ---------------- build ----------------
 
 func _on_config(config: Dictionary) -> void:
@@ -106,6 +146,13 @@ func _on_config(config: Dictionary) -> void:
 		return
 	_built = true
 	_stage_colors = config.get("stage_colors", {})
+	if _mode == Mode.VIEW:
+		_seat = str(config.get("seat", ""))
+		# Ask for the same seat back if the link drops and reconnects.
+		client.hello["seat"] = _seat
+		get_window().title = "OvercookedIRL - %s - you are %s (%s)" % [
+			str(config.get("game", "")), _seat.to_upper(),
+			SEAT_COLOR.get(_seat, "")]
 	_game_seconds = float(config.get("game_seconds", 150.0))
 
 	var t: Array = config.get("table_region", [7, 110, 604, 322])
@@ -152,7 +199,7 @@ func _on_config(config: Dictionary) -> void:
 	var types: Dictionary = config.get("tag_types", {})
 	# The live game's art, by item type, loaded from its own folder.
 	var assets: Dictionary = config.get("assets", {})
-	var assets_dir := str(config.get("assets_dir", ""))
+	var assets_dir := _local_assets(str(config.get("assets_dir", "")))
 	_hud.set_icons(config.get("order_icons", {}), assets_dir)
 	add_child(_items_root)
 	var slots: Dictionary = {}
@@ -231,6 +278,8 @@ func _fit_window() -> void:
 	if _sized or _play.size.x <= 0.0:
 		return
 	_sized = true
+	if DisplayServer.get_name() == "headless":
+		return
 	var frame := _play.grow(WALL)
 	# The project stretches by canvas_items, so the base viewport -- not the
 	# window -- is what the arena is laid out against. Match it to the arena
@@ -459,7 +508,13 @@ func _enter_idle() -> void:
 	_round = Round.IDLE
 	_now = 0.0
 	_set_players_active(false)
-	_banner.text = "Press Enter to start"
+	match _mode:
+		Mode.LOCAL:
+			_banner.text = "Press Enter to start"
+		Mode.SIM:
+			_banner.text = "Simulation: waiting for the players"
+		Mode.VIEW:
+			_banner.text = _seat_line() + _lobby_text
 	_banner.visible = true
 	_hud.set_points(0)
 	_hud.set_time_left(_game_seconds)
@@ -490,6 +545,10 @@ func _end_round() -> void:
 	_banner.text = "Time! Final score %d\nPress Enter to play again" % _final_score
 	_banner.visible = true
 	print("bridge: round over, score %d" % _final_score)
+	# The players' windows hear about it from the server.
+	if _mode == Mode.SIM:
+		_banner.text = "Time! Final score %d" % _final_score
+		client.send({"type": "round", "state": "over", "score": _final_score})
 
 
 func _set_players_active(on: bool) -> void:
@@ -592,6 +651,12 @@ func _show_notice(notice: Dictionary) -> void:
 
 
 func _physics_process(delta: float) -> void:
+	if _mode == Mode.SIM:
+		_orphaned = 0.0 if client.connected else _orphaned + delta
+		if _orphaned > SIM_ORPHAN_SECONDS:
+			print("bridge: no game server for %ds, quitting" % SIM_ORPHAN_SECONDS)
+			get_tree().quit()
+			return
 	if not _built:
 		return
 	# The window is usually still settling when the config lands, so refit off
@@ -601,9 +666,17 @@ func _physics_process(delta: float) -> void:
 	if not client.connected:
 		return
 
+	# A player window simulates nothing: the sim reports where everything
+	# is (_apply_view). Enter tells the server this player is ready.
+	if _mode == Mode.VIEW:
+		if _round != Round.RUNNING and Input.is_action_just_pressed("ui_accept"):
+			client.send({"type": "ready"})
+		return
+
 	if _round != Round.RUNNING:
-		if Input.is_action_just_pressed("ui_accept") \
-				or (_autostart and _round == Round.IDLE):
+		# The sim waits for the server's "start" instead (_on_message).
+		if _mode == Mode.LOCAL and (Input.is_action_just_pressed("ui_accept")
+				or (_autostart and _round == Round.IDLE)):
 			_begin_round()
 		return
 
@@ -658,6 +731,8 @@ func _on_state(state: Dictionary) -> void:
 	var combining: Dictionary = state.get("combining", {})
 	var delivery: Dictionary = state.get("delivery_scans", {})
 	var ready: Array = state.get("combine_ready", [])
+	if _mode == Mode.VIEW:
+		_apply_view(state.get("view", {}))
 
 	var panels: Dictionary = state.get("panel", {})
 	if _panel != null and panels.has(_panel.player):
@@ -713,6 +788,11 @@ func _panel_width() -> float:
 func _on_chosen(player: String, op: Dictionary) -> void:
 	if _round != Round.RUNNING:
 		return
+	# A player window sends each click straight away; the server holds it
+	# for the sim's next tick.
+	if _mode == Mode.VIEW:
+		client.send({"type": "choices", "ops": [op]})
+		return
 	if not _choices.has(player):
 		_choices[player] = []
 	(_choices[player] as Array).append(op)
@@ -738,3 +818,105 @@ func _tint_for(state_name: String) -> Color:
 			return Color(str(v))
 		return Color.YELLOW_GREEN
 	return Color(0.75, 0.75, 0.75)
+
+
+# ---------------- networked game ----------------
+
+# The server's "start" (to the sim) and "lobby" (to player windows): what
+# the game is waiting for, and whether a round is on.
+func _on_message(msg: Dictionary) -> void:
+	match str(msg.get("type", "")):
+		"start":
+			if _mode == Mode.SIM and _built and _round != Round.RUNNING:
+				_begin_round()
+		"lobby":
+			if _mode == Mode.VIEW:
+				_on_lobby(msg)
+		"error":
+			if _mode == Mode.VIEW:
+				_lobby_text = str(msg.get("message", ""))
+				_banner.text = _lobby_text
+				_banner.visible = true
+
+
+func _on_lobby(msg: Dictionary) -> void:
+	_lobby_text = str(msg.get("text", ""))
+	var r := str(msg.get("round", "idle"))
+	if r == "running":
+		if _round != Round.RUNNING:
+			_round = Round.RUNNING
+			_banner.visible = false
+		return
+	if r == "over":
+		_round = Round.ENDED
+		_hud.set_points(int(msg.get("score", 0)))
+		_hud.set_time_left(0.0)
+	else:
+		_round = Round.IDLE
+		# --autostart: ready for the first round without Enter, as the local
+		# game starts without it -- for tests and bot-only data collection.
+		if _autostart:
+			client.send({"type": "ready"})
+	_banner.text = _seat_line() + _lobby_text
+	_banner.visible = true
+
+
+# Link up or down. A sim that loses the server mid-round stops the round:
+# the server has forgotten it, and will send "start" again.
+func _on_link(up: bool) -> void:
+	if up or not _built:
+		return
+	if _mode == Mode.SIM:
+		_enter_idle()
+	elif _mode == Mode.VIEW:
+		_round = Round.IDLE
+		_lobby_text = "Lost the connection to the game. Reconnecting..."
+		_banner.text = _lobby_text
+		_banner.visible = true
+
+
+# Put every body and item where the sim says it is. Positions arrive in
+# config.py's coordinates, the same ones the sim sends the rules.
+func _apply_view(view: Dictionary) -> void:
+	if view.is_empty():
+		return
+	_now = float(view.get("now", _now))
+	var at := {}
+	for t in view.get("tags", []):
+		at[int(t[0])] = _to_world(float(t[1]), float(t[2]))
+	var bodies: Dictionary = view.get("bodies", {})
+	var holder := {}
+	for p in _players:
+		p.carrying = null
+		var b: Dictionary = bodies.get(p.player_name, {})
+		if b.is_empty():
+			continue
+		p.position = _to_world(float(b["x"]), float(b["y"]))
+		p.rotation = float(b["rot"])
+		if b.get("carrying") != null:
+			holder[int(b["carrying"])] = p
+	for child in _items_root.get_children():
+		var it := child as BridgeItem
+		if it == null:
+			continue
+		if at.has(it.tag):
+			it.position = at[it.tag]
+		it.held_by = holder.get(it.tag)
+		if it.held_by != null:
+			(it.held_by as BridgePlayer).carrying = it
+
+
+func _seat_line() -> String:
+	if _seat.is_empty():
+		return ""
+	return "You are %s (%s)\n" % [_seat.to_upper(), SEAT_COLOR.get(_seat, "")]
+
+
+# assets_dir is a path on the server's computer. A lab computer has its own
+# copy of the repo, so look beside this project when that path isn't here.
+func _local_assets(dir: String) -> String:
+	if dir.is_empty() or DirAccess.dir_exists_absolute(dir):
+		return dir
+	var here := ProjectSettings.globalize_path("res://") \
+		.path_join("../../GameFramework/assets").simplify_path()
+	return here if DirAccess.dir_exists_absolute(here) else dir

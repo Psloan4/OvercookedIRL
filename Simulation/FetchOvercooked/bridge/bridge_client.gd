@@ -1,11 +1,18 @@
 class_name BridgeClient
 extends Node
 
-## TCP link to the Python rules engine (GameFramework/bridge/server.py).
-## Transport only -- it knows nothing about the game.
+## TCP link to the Python rules engine (GameFramework/bridge/server.py, or
+## bridge/netgame.py for a networked game). Transport only -- it knows nothing
+## about the game. If the link is down it keeps retrying, so Godot can start
+## before the server does.
 
 signal config_received(config: Dictionary)
 signal state_received(state: Dictionary)
+# Anything else the server sends: "lobby" and "start" in a networked game.
+signal message_received(msg: Dictionary)
+signal link_changed(up: bool)
+
+const RETRY_SECONDS := 2.0
 
 @export var host: String = "127.0.0.1"
 @export var port: int = 8777
@@ -14,28 +21,38 @@ signal state_received(state: Dictionary)
 var connected := false
 var config: Dictionary = {}
 var state: Dictionary = {}
+# Sent first on every connect, when set: a networked game needs to know
+# whether this is the simulation or a player window (see bridge_map.gd).
+var hello: Dictionary = {}
 
 var _peer := StreamPeerTCP.new()
 var _buf := ""
+var _retry_in := 0.0
 
 
 func _ready() -> void:
-	# `godot ... -- --port=8790` to reach a server not on the default port.
+	# `godot ... -- --port=8790 --host=192.168.1.20` to reach a server that
+	# isn't on this computer's default port.
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--port="):
 			port = int(arg.get_slice("=", 1))
+		elif arg.begins_with("--host="):
+			host = arg.get_slice("=", 1)
 	if autoconnect:
 		open()
 
 
 func open() -> void:
+	_buf = ""
+	# A peer left in STATUS_ERROR refuses to connect again until reset.
+	_peer.disconnect_from_host()
 	var err := _peer.connect_to_host(host, port)
 	if err != OK:
 		push_error("bridge: connect_to_host(%s:%d) failed -> %d" % [host, port, err])
 
 
-func _process(_dt: float) -> void:
-	if not _pump_link():
+func _process(dt: float) -> void:
+	if not _pump_link(dt):
 		return
 	var avail := _peer.get_available_bytes()
 	if avail <= 0:
@@ -47,18 +64,29 @@ func _process(_dt: float) -> void:
 	_drain()
 
 
-func _pump_link() -> bool:
+func _pump_link(dt: float) -> bool:
 	_peer.poll()
-	match _peer.get_status():
-		StreamPeerTCP.STATUS_CONNECTED:
-			if not connected:
-				connected = true
-				print("bridge: connected to %s:%d" % [host, port])
-			return true
-		StreamPeerTCP.STATUS_ERROR:
-			if connected:
-				push_warning("bridge: link lost")
-			connected = false
+	var status := _peer.get_status()
+	if status == StreamPeerTCP.STATUS_CONNECTED:
+		if not connected:
+			connected = true
+			print("bridge: connected to %s:%d" % [host, port])
+			if not hello.is_empty():
+				send(hello)
+			link_changed.emit(true)
+		return true
+	if status == StreamPeerTCP.STATUS_CONNECTING:
+		return false
+	# Down: never connected, refused, or the server went away. Try again.
+	if connected:
+		connected = false
+		push_warning("bridge: link lost")
+		link_changed.emit(false)
+	if autoconnect:
+		_retry_in -= dt
+		if _retry_in <= 0.0:
+			_retry_in = RETRY_SECONDS
+			open()
 	return false
 
 
@@ -85,6 +113,9 @@ func _drain() -> void:
 				state_received.emit(msg)
 			"error":
 				push_warning("bridge: %s" % msg.get("message", ""))
+				message_received.emit(msg)
+			_:
+				message_received.emit(msg)
 
 
 func send(msg: Dictionary) -> void:

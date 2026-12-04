@@ -22,6 +22,14 @@ at a gated station for its scan to finish.
 
     python -m bridge.server --players 1 --p1 alice --note "solo"
 
+## Two computers, several games
+
+Two people at different lab computers, each clicking, and as many games side by
+side as you like: see [NETWORK.md](NETWORK.md).
+
+    python -m bridge.host --games 2                          # on the host computer
+    python -m bridge.join --host <host IP> --port 8777       # on each lab computer
+
 ## Click-to-act
 
 `--p1-control actions` (or `--p2-control`) swaps that body's keys for a panel
@@ -72,8 +80,9 @@ geometry: where a body stands at each station and where a placed item lands
 (a few slots per station, so items don't stack). `executor.py` drives a body
 through one action: it plans a path around the solid table, then steers
 with the same turn-then-drive the bots use. Its `Controller` holds the queue
-in front of that. One panel for now, so one player
-clicks; the other plays keys or is a bot.
+in front of that. One window has one panel, so here one player clicks and
+the other plays keys or is a bot. For two clicking players, give each their
+own computer ([NETWORK.md](NETWORK.md)).
 
 ## Bots
 
@@ -175,6 +184,7 @@ inside `act()`, the same function the dataset used.
     python -m bridge.selftest             # rules through the observation interface
     python -m bridge.fake_godot --spawn   # same, over a real socket
     python -m bridge.executor_test        # click-to-act: executor + Planner on a stand-in body
+    python -m bridge.netgame_test         # networked game: seats, ready-up, clicks, views
 
 ## Files
 
@@ -182,7 +192,10 @@ inside `act()`, the same function the dataset used.
 |---|---|
 | `engine.py` | rules driven by observations instead of cameras; `build_stations()` + `client_config()` |
 | `protocol.py` | wire format, `LineReader` framing |
-| `server.py` | TCP loop; runs bot policies and click-to-act executors |
+| `server.py` | TCP loop for one Godot window on this computer |
+| `game.py` | one game: rules, bot policies, click-to-act executors, logging (used by `server.py` and `netgame.py`) |
+| `host.py`, `netgame.py`, `join.py` | games played from several computers; see [NETWORK.md](NETWORK.md) |
+| `godot.py` | finds Godot and the Godot project, for the scripts that start it |
 | `bots.py` | policy interface and example bots, including the macro `Planner` |
 | `macro.py` | click-to-act actions: vocabulary, `legal()`, station spots, panel labels |
 | `executor.py` | drives a body through one macro action (path around the table, steering, grab) |

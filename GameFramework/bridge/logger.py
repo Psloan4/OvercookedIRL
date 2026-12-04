@@ -2,7 +2,8 @@
 
 One gzipped JSONL file per round. Lines, by "kind":
 
-  header  schema, git commit, rules hash, seed, players, note
+  header  schema, git commit, rules hash, seed, players, note, and for a
+          networked game which one ("game": {"name", "port"})
   tick    {"obs": observe message, "state": engine snapshot}
   end     final points and tick count
 
@@ -60,10 +61,12 @@ def git_commit() -> str | None:
 class GameLogger:
     """Opens a file per round. players: {"p1": {"id":..,"kind":..}, ...}."""
 
-    def __init__(self, log_dir=DEFAULT_DIR, players=None, note=""):
+    def __init__(self, log_dir=DEFAULT_DIR, players=None, note="", **header):
         self.log_dir = log_dir
         self.players = players or {}
         self.note = note
+        # Extra header fields, e.g. game={"name": "game1", "port": 8777}.
+        self.header = header
         self.path = None
         self._f = None
         self._ticks = 0
@@ -76,7 +79,10 @@ class GameLogger:
         self.end()
         os.makedirs(self.log_dir, exist_ok=True)
         stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-        self.path = os.path.join(self.log_dir, f"{stamp}_seed{seed}.jsonl.gz")
+        # Games running side by side can start a round in the same second.
+        game = (self.header.get("game") or {}).get("name")
+        tag = f"_{game}" if game else ""
+        self.path = os.path.join(self.log_dir, f"{stamp}{tag}_seed{seed}.jsonl.gz")
         self._f = gzip.open(self.path, "wt", encoding="utf-8")
         self._ticks = 0
         self._points = 0
@@ -90,6 +96,7 @@ class GameLogger:
             "game_seconds": game_seconds,
             "players": self.players,
             "note": self.note,
+            **self.header,
         })
 
     def tick(self, obs, state):
