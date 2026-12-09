@@ -23,7 +23,9 @@ def main():
     ap.add_argument("--name", default="", help="participant id for the logs")
     ap.add_argument("--godot", help="path to the Godot executable")
     a = ap.parse_args()
-    args = [godot.find(a.godot), "--path", godot.PROJECT, godot.SCENE,
+    exe = godot.find(a.godot)
+    godot.prepare(exe)
+    args = [exe, "--path", godot.PROJECT, godot.SCENE,
             "--", "--join", f"--host={a.host}", f"--port={a.port}"]
     if a.name:
         args.append(f"--name={a.name}")

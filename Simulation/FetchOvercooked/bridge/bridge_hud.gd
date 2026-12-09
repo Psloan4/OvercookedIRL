@@ -22,6 +22,7 @@ const LABEL := Color("#6b7280")
 const VALUE := Color("#1f2937")
 
 var _bar: PanelContainer
+var _row: HBoxContainer
 var _tickets: HBoxContainer
 var _points: Label
 var _time: Label
@@ -48,6 +49,7 @@ func _ready() -> void:
 	add_child(bar)
 
 	var row := HBoxContainer.new()
+	_row = row
 	row.add_theme_constant_override("separation", 12)
 	bar.add_child(row)
 
@@ -74,6 +76,13 @@ func set_span(left: float, width: float) -> void:
 	_bar.set_anchors_preset(Control.PRESET_TOP_LEFT)
 	_bar.position = Vector2(left, 0.0)
 	_bar.size = Vector2(width, HEIGHT)
+
+
+## Put a control (the INSTRUCTIONS button) at the left end of the bar, where
+## it stays put however many order tickets come and go.
+func add_tool(c: Control) -> void:
+	_row.add_child(c)
+	_row.move_child(c, 0)
 
 
 ## order type -> filename, and the folder they live in (client_config).

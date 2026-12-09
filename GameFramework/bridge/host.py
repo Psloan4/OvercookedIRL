@@ -42,6 +42,7 @@ def main():
     ap.add_argument("--godot", help="path to the Godot executable")
     a, rest = ap.parse_known_args()
     exe = godot.find(a.godot)       # fail now, not once per game
+    godot.prepare(exe)              # once here, not once per game
 
     games = []
     for i in range(a.games):

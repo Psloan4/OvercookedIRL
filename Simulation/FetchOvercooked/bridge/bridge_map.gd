@@ -80,6 +80,8 @@ const SIM_ORPHAN_SECONDS := 15.0
 var _orphaned := 0.0
 
 var _hud: BridgeHud
+# The INSTRUCTIONS button's recipe screen; none in a simulation.
+var _instructions: BridgeInstructions = null
 var _banner: Label
 # Click-to-act (server --pN-control actions): the panel, and clicks waiting to
 # ride on the next observe.
@@ -247,6 +249,14 @@ func _on_config(config: Dictionary) -> void:
 
 	add_child(_hud)
 	add_child(_banner)
+	# How to make each order (bridge/recipes.py), behind a button in the top
+	# bar. A simulation has nobody to read it.
+	var how: Dictionary = config.get("instructions", {})
+	if _mode != Mode.SIM and not how.is_empty():
+		_instructions = BridgeInstructions.new()
+		_instructions.setup(how, assets_dir)
+		add_child(_instructions)
+		_hud.add_tool(_instructions.make_button())
 	var control: Dictionary = config.get("control", {})
 	for body_name in control:
 		if str(control[body_name]) == "actions" and _panel == null:
@@ -510,11 +520,11 @@ func _enter_idle() -> void:
 	_set_players_active(false)
 	match _mode:
 		Mode.LOCAL:
-			_banner.text = "Press Enter to start"
+			_banner.text = "Press Enter to start" + _recipes_hint()
 		Mode.SIM:
 			_banner.text = "Simulation: waiting for the players"
 		Mode.VIEW:
-			_banner.text = _seat_line() + _lobby_text
+			_banner.text = _seat_line() + _lobby_text + _recipes_hint()
 	_banner.visible = true
 	_hud.set_points(0)
 	_hud.set_time_left(_game_seconds)
@@ -532,6 +542,8 @@ func _begin_round() -> void:
 	_final_score = 0
 	_choices.clear()
 	client.reset_round()
+	if _instructions != null:
+		_instructions.close()
 	_banner.visible = false
 	_set_players_active(true)
 	_round = Round.RUNNING
@@ -846,6 +858,8 @@ func _on_lobby(msg: Dictionary) -> void:
 		if _round != Round.RUNNING:
 			_round = Round.RUNNING
 			_banner.visible = false
+			if _instructions != null:
+				_instructions.close()
 		return
 	if r == "over":
 		_round = Round.ENDED
@@ -857,7 +871,7 @@ func _on_lobby(msg: Dictionary) -> void:
 		# game starts without it -- for tests and bot-only data collection.
 		if _autostart:
 			client.send({"type": "ready"})
-	_banner.text = _seat_line() + _lobby_text
+	_banner.text = _seat_line() + _lobby_text + _recipes_hint()
 	_banner.visible = true
 
 
@@ -904,6 +918,14 @@ func _apply_view(view: Dictionary) -> void:
 		it.held_by = holder.get(it.tag)
 		if it.held_by != null:
 			(it.held_by as BridgePlayer).carrying = it
+
+
+# Points first-timers at the recipes, on the screen before a round.
+func _recipes_hint() -> String:
+	if _instructions == null:
+		return ""
+	return "
+Not sure what to make? Click INSTRUCTIONS, top left"
 
 
 func _seat_line() -> String:

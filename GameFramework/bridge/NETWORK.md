@@ -54,14 +54,16 @@ Anything else on the command line goes to every game:
 
 Each lab computer needs Godot 4.7 and a copy of this repo. From
 `GameFramework`, run the command the host printed, plus a participant id if
-you want one in the logs:
+you want one in the logs. The first time on a fresh copy it imports the Godot
+project before opening the window, which takes a few seconds:
 
     python -m bridge.join --host 10.0.0.5 --port 8777 --name alice
 
 The first player in a game is **P1 (blue)**, the second **P2 (orange)**. The
 window's title and the banner say which you are. Your panel is on the right,
 and you can also click items and stations on the map. It works the same as
-the one-window click-to-act game (see README.md, "Click-to-act").
+the one-window click-to-act game (see README.md, "Click-to-act"). The
+**INSTRUCTIONS** button at the top left shows how to make each order.
 
 Without Python, run Godot directly:
 

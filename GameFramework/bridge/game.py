@@ -15,7 +15,7 @@ from __future__ import annotations
 import importlib
 import random
 
-from bridge import macro
+from bridge import macro, recipes
 from bridge.engine import Engine, client_config
 from bridge.executor import Controller, ops
 from bridge.logger import DEFAULT_DIR, GameLogger
@@ -85,13 +85,17 @@ class Game:
         """The config message: config.py's geometry, which bodies to spawn,
         which of them the server drives (bots and clicked bodies, by the
         commands on each reply) and which get a click panel. body_radius is
-        sent so Godot sizes bodies exactly as the executor plans for them."""
+        sent so Godot sizes bodies exactly as the executor plans for them.
+        instructions is what the Instructions screen shows (bridge.recipes);
+        it lives here, not in engine.client_config, to stay out of the
+        rules hash."""
         return {"type": "config", **client_config(),
                 "body_radius": macro.BODY_RADIUS,
                 "players": list(self.players),
                 "bots": [p for p in self.players
                          if p in self.bots or p in self.clickers],
                 "control": {p: "actions" for p in self.clickers},
+                "instructions": recipes.for_client(),
                 **extra}
 
     # ---------------- messages from the simulation ----------------

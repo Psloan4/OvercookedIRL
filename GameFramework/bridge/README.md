@@ -30,6 +30,21 @@ side as you like: see [NETWORK.md](NETWORK.md).
     python -m bridge.host --games 2                          # on the host computer
     python -m bridge.join --host <host IP> --port 8777       # on each lab computer
 
+## Instructions screen
+
+The **INSTRUCTIONS** button at the left of the top bar opens how to make each
+order: every step with the items' pictures, the station in its colour, about
+how long it takes, and whether someone has to stand there, plus a few tips.
+The start screen points to it. Esc, Close or a click outside shuts it, and it
+closes by itself when a round starts. It's in the one-window game and in every
+player window of a networked game.
+
+The steps live in `recipes.py`, not in Godot. Only orders the game can
+currently ask for (a weight above 0 in `config.COMPLETE_STATES`) are shown.
+`python -m bridge.recipes_test` follows every recipe through the real rules
+and fails if one is wrong, slower than it says, or missing for an open order,
+so update `recipes.py` when a dish changes or comes back.
+
 ## Click-to-act
 
 `--p1-control actions` (or `--p2-control`) swaps that body's keys for a panel
@@ -185,6 +200,7 @@ inside `act()`, the same function the dataset used.
     python -m bridge.fake_godot --spawn   # same, over a real socket
     python -m bridge.executor_test        # click-to-act: executor + Planner on a stand-in body
     python -m bridge.netgame_test         # networked game: seats, ready-up, clicks, views
+    python -m bridge.recipes_test         # every recipe on the Instructions screen, through the rules
 
 ## Files
 
@@ -195,7 +211,9 @@ inside `act()`, the same function the dataset used.
 | `server.py` | TCP loop for one Godot window on this computer |
 | `game.py` | one game: rules, bot policies, click-to-act executors, logging (used by `server.py` and `netgame.py`) |
 | `host.py`, `netgame.py`, `join.py` | games played from several computers; see [NETWORK.md](NETWORK.md) |
-| `godot.py` | finds Godot and the Godot project, for the scripts that start it |
+| `godot.py` | finds Godot and the Godot project, for the scripts that start it; imports the project once if Godot hasn't seen a script yet |
+| `recipes.py` | the Instructions screen's recipes and tips, sent in the handshake |
+| `recipes_test.py` | follows each of those recipes through the real rules |
 | `bots.py` | policy interface and example bots, including the macro `Planner` |
 | `macro.py` | click-to-act actions: vocabulary, `legal()`, station spots, panel labels |
 | `executor.py` | drives a body through one macro action (path around the table, steering, grab) |

@@ -10,6 +10,7 @@ from __future__ import annotations
 import glob
 import os
 import shutil
+import subprocess
 
 GAMEFRAMEWORK = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REPO = os.path.dirname(GAMEFRAMEWORK)
@@ -40,3 +41,38 @@ def find(explicit=None) -> str:
             return sorted(found)[-1]      # the newest version by name
     raise SystemExit("Can't find Godot. Pass --godot C:\\path\\to\\Godot.exe "
                      "or set the GODOT environment variable.")
+
+
+def _unregistered() -> list[str]:
+    """class_name scripts Godot doesn't know about yet. Godot learns them
+    when the project is scanned (the editor does it, or --import), and
+    keeps the list in .godot/, which isn't in git -- so a fresh clone, or a
+    script added since the last scan, isn't known until then."""
+    cache = os.path.join(PROJECT, ".godot", "global_script_class_cache.cfg")
+    known = open(cache, encoding="utf-8").read() if os.path.exists(cache) else ""
+    missing = []
+    for path in glob.glob(os.path.join(PROJECT, "**", "*.gd"), recursive=True):
+        if os.sep + ".godot" + os.sep in path:
+            continue
+        for line in open(path, encoding="utf-8"):
+            if line.startswith("class_name "):
+                name = line.split()[1]
+                if f'&"{name}"' not in known:
+                    missing.append(name)
+                break
+    return missing
+
+
+def prepare(exe: str):
+    """Scan the project once if Godot hasn't seen every script yet."""
+    missing = _unregistered()
+    if not missing:
+        return
+    print(f"[godot] first run since {', '.join(missing)} appeared: "
+          "importing the project (one time, a few seconds)...", flush=True)
+    subprocess.run([exe, "--headless", "--path", PROJECT, "--import"],
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    still = _unregistered()
+    if still:
+        print(f"[godot] warning: Godot still doesn't know {', '.join(still)}; "
+              "open the project in the Godot editor once to fix it", flush=True)

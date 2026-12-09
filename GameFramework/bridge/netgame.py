@@ -293,6 +293,7 @@ def start_sim(port, window=False, godot_path=None, log_path=None):
     """Godot running the bodies for this game. With no window unless asked;
     its output goes to log_path so several games don't talk over each other."""
     exe = godot.find(godot_path)
+    godot.prepare(exe)
     args = [exe, "--path", godot.PROJECT, godot.SCENE]
     if not window:
         args.insert(1, "--headless")
