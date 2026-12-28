@@ -120,6 +120,41 @@ driving, exactly as for a clicking player. `Planner` is the baseline: it takes
 
     python -m bridge.server --players 1 --p1-bot bridge.bots:Planner
 
+### A language model as the other cook
+
+`bridge.llm:OpenAIPlayer` gives a body to an OpenAI model. One-time setup, in
+the Python the game runs in: `pip install openai`, and put your key in the
+`OPENAI_API_KEY` environment variable.
+
+    python -m bridge.llm check                  # does the key work, how fast are answers
+    python -m bridge.server --p1-control actions --p1 alice --p2-bot bridge.llm:OpenAIPlayer
+    python -m bridge.llm report                 # the last round: speed, idle time, tokens
+
+The default is `gpt-6-luna` at low effort. Name another model and effort
+(`none`, `low`, `medium`, `high`, ...; `default` sends none) after the class:
+
+    python -m bridge.llm check gpt-6.2-sol low
+    python -m bridge.server --p1-control actions --p2-bot bridge.llm:OpenAIPlayer:gpt-6.2-sol:low
+
+The game never waits for the model: its body carries on with the last plan
+while the next answer is on its way. The model sees the orders, every item,
+what its partner holds and, if the partner clicks (`--p1-control actions`, or
+a networked game), what they have queued. With keys it can only see where they
+are. It answers with up to four tasks ("move #2 to Slicing"), and is asked
+again when the list runs low or something changes. Code turns tasks into PICK
+/ GOTO / PLACE with a few fixed rules, the same for every model; `llm.py`
+lists them. If requests fail the body stands still, and the console says why.
+
+The log's header names the model, its effort and a hash of the fixed prompt.
+Each answer is on the tick it arrived, in `obs["thinking"]`: why it was asked,
+the text sent, the answer, seconds taken, tokens, and `idle`, the seconds the
+body had nothing to do meanwhile. `python -m bridge.llm_test` tests all of it
+without a key.
+
+To add another provider, subclass `llm.TaskPlayer` and write `call(text)`.
+
+### Unattended runs
+
 Rounds still start on Enter. For an unattended run, pass Godot
 `-- --autostart` to start the first round on connect, and `--port=N` to reach
 a server on another port:

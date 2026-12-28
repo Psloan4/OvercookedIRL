@@ -29,11 +29,12 @@ def new_seed(fixed=None):
 
 
 def load_bot(spec, name):
-    """"pkg.module:Class" -> Class(name). See bridge.bots for the interface."""
-    module, _, cls = spec.partition(":")
+    """"pkg.module:Class" -> Class(name); "pkg.module:Class:a:b" passes a and
+    b on as well. See bridge.bots for the interface."""
+    module, cls, *options = (spec if ":" in spec else spec + ":").split(":")
     if not cls:
         raise SystemExit(f"bot spec {spec!r} must look like module:Class")
-    return getattr(importlib.import_module(module), cls)(name)
+    return getattr(importlib.import_module(module), cls)(name, *options)
 
 
 def command(raw) -> dict:
@@ -156,6 +157,7 @@ class Game:
                     if p in self.clickers}
         # Macro bots see what every body is doing as of the last tick.
         obs.pop("macro", None)
+        obs.pop("thinking", None)
         status = {p: ex.snapshot() for p, ex in self.executors.items()}
         for name, bot in self.bots.items():
             if name in self.executors:
@@ -164,6 +166,11 @@ class Game:
                     incoming[name] = [{"op": "now", "action": pick, "via": "bot"}]
             else:
                 commands[name] = command(bot.act(obs, snapshot))
+        # What a bot wants on record, e.g. a language model's answers.
+        thinking = {n: said for n, b in self.bots.items()
+                    if hasattr(b, "drain") and (said := b.drain())}
+        if thinking:
+            obs["thinking"] = thinking
         applied = {}
         for name, todo in incoming.items():
             done = [self.executors[name].apply(op, obs, snapshot) for op in todo]
@@ -238,6 +245,8 @@ def roster(a, ap):
         who[p] = {"id": ids[p], "kind": "bot", "policy": spec}
         if is_macro(bots[p]):
             who[p]["control"] = "actions"
+        if hasattr(bots[p], "info"):
+            who[p].update(bots[p].info())
     return players, who, bots
 
 

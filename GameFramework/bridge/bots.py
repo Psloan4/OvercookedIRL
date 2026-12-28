@@ -14,6 +14,11 @@ body it drives, "p1" or "p2" -- with:
       press (pick up if empty-handed, else put down), so send it once rather
       than every tick or the body grabs and drops on alternate frames.
   reset(seed)   optional; called at the start of every round.
+  info()        optional; extra fields for this body in the log header.
+  drain()       optional; a list to save on this tick's log line, under
+                obs["thinking"][name]. See bridge.llm.
+
+"pkg.module:Class:a:b" builds Class(name, "a", "b").
 
 A policy with `level = "macro"` answers at the decision level instead:
 

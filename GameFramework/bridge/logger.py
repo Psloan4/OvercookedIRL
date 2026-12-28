@@ -15,6 +15,7 @@ behind, the actions it became, its map target if any and where it came
 from) and "macro" ({player: {action, status, reason, queue, started}},
 after this tick); see bridge.executor.Controller. Early schema-2 logs hold a
 bare action id in "choices" and no queue; readers accept both.
+A bot that keeps notes (bridge.llm) adds "thinking": {player: [...]}.
 Seed + obs is enough to rebuild every state; see bridge.replay.
 """
 
