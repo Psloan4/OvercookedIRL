@@ -1,13 +1,17 @@
-"""A cook run by an OpenAI model, playing live beside a person.
+"""A cook run by a Claude or OpenAI model, playing live beside a person.
 
-    python -m bridge.server --p1-control actions --p1 alice --p2-bot bridge.llm:OpenAIPlayer
+    python -m bridge.server --p1-control actions --p1 alice --p2-bot bridge.llm:ClaudePlayer
+    python -m bridge.server --p1 alice --p2-bot bridge.llm:ClaudePlayer:claude-sonnet-5-5:low
     python -m bridge.server --p1 alice --p2-bot bridge.llm:OpenAIPlayer:gpt-6.2-sol:low
-    python -m bridge.host --p2-bot bridge.llm:OpenAIPlayer      # person on a lab computer
+    python -m bridge.host --p2-bot bridge.llm:ClaudePlayer      # person on a lab computer
 
     python -m bridge.llm check [MODEL] [EFFORT]   # is the key good, how fast is it
     python -m bridge.llm report [LOG]             # how the model did in a round
 
-Needs `pip install openai` and the OPENAI_API_KEY environment variable.
+Claude needs `pip install anthropic` and an API key in ANTHROPIC_API_KEY (or
+an `ant auth login` sign-in). OpenAI needs `pip install openai` and
+OPENAI_API_KEY. A key saved for good can go in OVERCOOKED_ANTHROPIC_KEY or
+OVERCOOKED_OPENAI_KEY instead, which only this game reads.
 
 The game never waits for the model. A request runs on its own thread while the
 body carries on, and the work is split in two:
@@ -21,8 +25,6 @@ body carries on, and the work is split in two:
                 * waits for food to finish where it is before lifting it
                 * gives up a task when the partner has the item, or is already
                   on the way to pick it up
-                * goes round the other side of the table, once a task, when
-                  the partner is standing in the way
                 * drops the rest of the list when a task fails, and asks again
 
 These rules are the same for every model, so differences in play come from the
@@ -38,6 +40,7 @@ from __future__ import annotations
 
 import glob
 import hashlib
+import importlib
 import json
 import os
 import queue
@@ -48,12 +51,11 @@ import time
 
 from bridge import macro, recipes
 from bridge.engine import FOOD_TAGS
-from config import (BASE_STATES, COMBINATIONS, COMPLETE_STATES, GAME_SECONDS,
-                    STATION_DEFS)
+from config import BASE_STATES, COMBINATIONS, GAME_SECONDS, STATION_DEFS
 
-DEFAULT_MODEL = "gpt-6-luna"        # OpenAI's small, fast one
 DEFAULT_EFFORT = "low"
-# "default" sends no effort at all, for models that don't take one.
+# "none" is no thinking, where the model allows it. "default" sends no effort
+# at all, for models that don't take one.
 EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max", "default")
 
 MAX_TASKS = 4
@@ -290,7 +292,7 @@ class Background:
             try:
                 result = self.call(text)
             except Exception as e:      # any failure is the player's to report
-                error = f"{type(e).__name__}: {e}"
+                error = f"{type(e).__name__}: {_reason(e)}"
             box.put((result, error, time.perf_counter() - t0))
         threading.Thread(target=work, daemon=True).start()
 
@@ -328,7 +330,6 @@ class TaskPlayer:
         self.plan = []              # tasks after it
         self._waiting = False       # current is only waiting for food
         self._issued = None         # action handed to the executor
-        self._detoured = False      # current has already gone round once
         self._asked = None          # the request in flight, as it'll be logged
         self._asked_at = -1e9
         self._finished = []         # tasks finished since that request
@@ -461,14 +462,7 @@ class TaskPlayer:
             return None
         did, self._issued = self._issued, None
         if did and self.current and ex.get("status") == "failed":
-            why = ex.get("reason", "")
-            if why.startswith("blocked"):
-                way = self._way_round(obs, did)
-                if way:
-                    self._detoured = True
-                    return way
-                why = "your partner is in the way"
-            self._fail(obs, why)
+            self._fail(obs, ex.get("reason", ""))
         # A task can be over before it starts, so look past those, but only
         # as far as the plan goes.
         for _ in range(MAX_TASKS + 1):
@@ -476,7 +470,6 @@ class TaskPlayer:
                 if not self.plan:
                     return None
                 self.current = self.plan.pop(0)
-                self._detoured = False
                 did = None
                 if not self.plan:
                     self._events.add("plan running out")
@@ -495,24 +488,6 @@ class TaskPlayer:
                 f"{obs['now']:.0f} s: you finished: {_task_text(self.current)}"])[-RECENT:]
             self.current = None
         return None
-
-    def _way_round(self, obs, did):
-        """Bodies are solid and the executor's path ignores the partner, so
-        someone standing at Slicing shuts that whole side of the table. The
-        action that takes the other side, or None if that won't help: it was
-        tried, or the partner is standing right where this body is going."""
-        partner = next((b for n, b in obs["bodies"].items() if n != self.name), None)
-        if partner is None or self._detoured:
-            return None
-        verb, arg = macro.parse(did)
-        going = arg if verb == "GOTO" else None
-        if verb == "PICK":
-            going = next((macro.where(x, y) for t, x, y in obs.get("tags") or ()
-                          if t == int(arg)), None)
-        if going is not None and macro.station_at(partner) == going:
-            return None
-        middle = (macro.TABLE[1] + macro.TABLE[3]) / 2
-        return "GOTO:2b" if partner["y"] < middle else "GOTO:2a"
 
     def _fail(self, obs, reason):
         text = f"you could not {_task_text(self.current)}: {reason}"
@@ -573,47 +548,191 @@ def _task(raw) -> dict:
     return {"do": do, "item": item, "station": station}
 
 
-class OpenAIPlayer(TaskPlayer):
-    """bridge.llm:OpenAIPlayer[:MODEL][:EFFORT]"""
+# ---------------- the companies' APIs ----------------
+
+class ModelPlayer(TaskPlayer):
+    """What the players below share: options, connecting, and explaining a
+    refused key. Each asks for the same thing in its own API's terms."""
+
+    company = package = key_name = key_start = default_model = ""
+    needs_key = True        # False if the package can sign in another way
 
     def __init__(self, name, *options):
         options = list(options)
         self.effort = options.pop() if options and options[-1] in EFFORTS \
             else DEFAULT_EFFORT
-        self.model = ":".join(options) or DEFAULT_MODEL     # ft: ids have colons
+        self.model = ":".join(options) or self.default_model    # ids can have colons
         self.label = self.model
         self.instructions = instructions()
         try:
-            import openai
+            self.api = importlib.import_module(self.package)
         except ImportError:
-            raise SystemExit("The OpenAI player needs the openai package: "
-                             "pip install openai")
-        if not os.environ.get("OPENAI_API_KEY"):
-            raise SystemExit("The OpenAI player needs your API key in the "
-                             "OPENAI_API_KEY environment variable.")
-        # No retries: by the time one came back the kitchen would have moved
-        # on. The next request is made from the new state instead.
-        self.client = openai.OpenAI(timeout=REQUEST_TIMEOUT, max_retries=0)
-        self._connect(openai)
+            raise SystemExit(f"The {self.company} player needs the {self.package} "
+                             f"package: pip install {self.package}")
+        # The usual variable wins. The game's own name is for a key saved for
+        # good: under the usual one, other programs would find and use it too.
+        for self.key_from in (self.key_name, self.saved_name()):
+            key = os.environ.get(self.key_from) or ""
+            if key:
+                break
+        self.key = key
+        if self.needs_key and not key:
+            raise SystemExit(self._no_key())
+        if not all("!" <= c <= "~" for c in key):       # can't even be sent
+            raise SystemExit(f"The key in {self.key_from} can't be right: "
+                             f"{self.key_trouble(key)}.")
+        self.client = self.connect()
+        self._look_up()
         super().__init__(name)
 
-    def _connect(self, openai):
+    def connect(self):
+        """The package's client. No retries: by the time one came back the
+        kitchen would have moved on. The next request is made from the new
+        state instead."""
+        raise NotImplementedError
+
+    @classmethod
+    def saved_name(cls) -> str:
+        """OVERCOOKED_ANTHROPIC_KEY, OVERCOOKED_OPENAI_KEY"""
+        return "OVERCOOKED_" + cls.key_name.replace("_API", "")
+
+    def _no_key(self) -> str:
+        return (f"The {self.company} player needs your API key in the "
+                f"{self.key_name} or {self.saved_name()} environment variable. "
+                "If you just saved it, close this terminal's window (all of "
+                "VS Code, if it's in there) and open it again.")
+
+    def _look_up(self):
         """Look the model up before the game starts: a bad key or model name
         shows now rather than mid-round, and the slow first connection is
         out of the way."""
+        api = self.api
         try:
             self.client.models.retrieve(self.model)
-        except openai.AuthenticationError:
-            raise SystemExit("OpenAI turned the key in OPENAI_API_KEY down.")
-        except openai.NotFoundError:
-            raise SystemExit(f"OpenAI has no model {self.model!r} for this key.")
-        except openai.OpenAIError as e:
-            raise SystemExit(f"Can't reach OpenAI: {type(e).__name__}: {e}")
+        except (api.AuthenticationError, api.PermissionDeniedError,
+                api.BadRequestError) as e:
+            why = _reason(e)
+            if "scope" in why.lower():
+                # A restricted key may be allowed to ask but not to look
+                # models up. The first request will tell.
+                print(f"[{self.label}] couldn't look the model up ({why}); going on")
+                return
+            hint = self.key_trouble(self.key)
+            raise SystemExit(f"{self.company} turned the key in {self.key_from} down.\n"
+                             f"  {self.company} says: {why}"
+                             + (f"\n  Likely cause: {hint}" if hint else ""))
+        except api.NotFoundError:
+            raise SystemExit(f"{self.company} has no model {self.model!r} for this key.")
+        except api.APIError as e:
+            raise SystemExit(f"Can't reach {self.company}: {type(e).__name__}: {_reason(e)}")
+
+    def key_trouble(self, key) -> str | None:
+        """What looks wrong with the key, if anything. Never quotes it."""
+        if not key:
+            return None
+        if "your" in key.lower() or "..." in key:
+            return "it is still the example text, not a real key"
+        if any(c.isspace() for c in key):
+            return "it has a space or line break in it"
+        if not all("!" <= c <= "~" for c in key):
+            return (f"it has a character no key has, and is {len(key)} long. "
+                    "Ctrl+V doesn't paste at a hidden prompt; right-click does")
+        if key[0] in "\"'<" or key[-1] in "\"'>":
+            return "it has quote marks or brackets inside it"
+        for other in (ClaudePlayer, OpenAIPlayer):      # the longer start first
+            if key.startswith(other.key_start):
+                if other.company != self.company:
+                    return f"it is a key for {other.company}, not {self.company}"
+                break
+        else:
+            return (f"{self.company} keys start with {self.key_start}, "
+                    "and this one doesn't")
+        if len(key) < 40:
+            return f"it is only {len(key)} characters long, so part of it may be missing"
+        return None
 
     def info(self) -> dict:
         """For the log header."""
         return {"model": self.model, "effort": self.effort,
                 "prompt": hashlib.sha256(self.instructions.encode()).hexdigest()[:16]}
+
+
+def _reason(e) -> str:
+    """The API's own words for an error, out of either company's wrapping."""
+    body = getattr(e, "body", None)
+    if isinstance(body, dict):
+        inner = body.get("error")
+        why = (inner if isinstance(inner, dict) else body).get("message")
+        if why:
+            return str(why)
+    return str(e)
+
+
+class ClaudePlayer(ModelPlayer):
+    """bridge.llm:ClaudePlayer[:MODEL][:EFFORT]"""
+
+    company, package = "Anthropic", "anthropic"
+    key_name, key_start = "ANTHROPIC_API_KEY", "sk-ant-"
+    default_model = "claude-haiku-5-5"      # the small, fast one
+    needs_key = False                       # `ant auth login` works too
+    # How each model that can do without thinking is told to. The others
+    # always think; low effort is their fastest setting.
+    NO_THINKING = {"claude-haiku-5-5": {"type": "disabled"},
+                   "claude-sonnet-5-5": {"type": "between_tools"}}
+
+    def connect(self):
+        if self.effort == "minimal" or (self.effort == "none"
+                                        and self.model not in self.NO_THINKING):
+            raise SystemExit(f"{self.model} doesn't take effort {self.effort!r}; "
+                             "low is the fastest it has.")
+        return self.api.Anthropic(api_key=self.key or None, timeout=REQUEST_TIMEOUT, max_retries=0)
+
+    def _look_up(self):
+        try:
+            super()._look_up()
+        except TypeError:       # how the package says it found no key or sign-in
+            raise SystemExit(self._no_key())
+
+    def call(self, text):
+        config = {"format": {"type": "json_schema", "schema": SCHEMA}}
+        extra = {}
+        if self.effort == "none":
+            extra["thinking"] = self.NO_THINKING[self.model]
+            config["effort"] = "low"
+        elif self.effort != "default":
+            config["effort"] = self.effort
+        # No fallback model for refusals: its play would be logged as this one's.
+        r = self.client.messages.create(
+            model=self.model,
+            max_tokens=4000,
+            # The fixed part is cached, which makes it cheaper and quicker to read.
+            system=[{"type": "text", "text": self.instructions,
+                     "cache_control": {"type": "ephemeral"}}],
+            messages=[{"role": "user", "content": text}],
+            output_config=config,
+            **extra)
+        said = "".join(b.text for b in r.content if b.type == "text")
+        if r.stop_reason != "end_turn" or not said:
+            raise RuntimeError(f"stopped early: {r.stop_reason}")
+        u = r.usage
+        cached = u.cache_read_input_tokens or 0
+        details = u.output_tokens_details
+        # input_tokens leaves cached text out here; OpenAI's count has it in.
+        return json.loads(said), {
+            "input": u.input_tokens + cached + (u.cache_creation_input_tokens or 0),
+            "cached": cached, "output": u.output_tokens,
+            "reasoning": details.thinking_tokens if details else 0}
+
+
+class OpenAIPlayer(ModelPlayer):
+    """bridge.llm:OpenAIPlayer[:MODEL][:EFFORT]"""
+
+    company, package = "OpenAI", "openai"
+    key_name, key_start = "OPENAI_API_KEY", "sk-"
+    default_model = "gpt-6-luna"            # the small, fast one
+
+    def connect(self):
+        return self.api.OpenAI(api_key=self.key, timeout=REQUEST_TIMEOUT, max_retries=0)
 
     def call(self, text):
         extra = {} if self.effort == "default" else {"reasoning": {"effort": self.effort}}
@@ -640,9 +759,16 @@ class OpenAIPlayer(TaskPlayer):
 # ---------------- command line ----------------
 
 def check(options, tries=5):
-    """Ask about the opening of a round a few times and time the answers."""
+    """Ask about the opening of a round a few times and time the answers.
+    "claude" or "openai" alone means that company's default model."""
     from bridge.executor_test import World
-    player = OpenAIPlayer("p2", *options)
+    first = options[0] if options else "claude"
+    if first in EFFORTS:
+        sys.exit("name a model before the effort, e.g. check claude none")
+    kind = ClaudePlayer if first.startswith("claude") else OpenAIPlayer
+    if first in ("claude", "openai"):
+        options = options[1:]
+    player = kind("p2", *options)
     w = World(("p1", "p2"))
     text = describe(w.tick(), w.state, "p2")
     print(f"{player.model}, effort {player.effort}, {tries} requests")
@@ -652,14 +778,14 @@ def check(options, tries=5):
         try:
             answer, usage = player.call(text)
         except Exception as e:
-            print(f"  failed: {type(e).__name__}: {e}")
+            print(f"  failed: {type(e).__name__}: {_reason(e)}")
             return 1
         times.append(time.perf_counter() - t0)
         tasks = "; ".join(_task_text(_task(t)) for t in answer["tasks"])
         print(f"  {times[-1]:5.2f}s  {usage.get('output', '?')} tokens out  "
               f"{answer['note']}  [{tasks}]")
     print(f"median {statistics.median(times):.2f}s. The first is often slower: "
-          "it opens the connection.")
+          "it sets things up.")
     return 0
 
 

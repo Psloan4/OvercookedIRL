@@ -7,6 +7,7 @@ extends CharacterBody2D
 ##
 ## The table is solid, so a body walks around it and reaches across the edge --
 ## drop_distance is what makes an item land on the far side of that edge.
+## Bodies are not solid to each other: they walk straight through.
 
 const DEFAULT_RADIUS := 16.0
 
@@ -58,6 +59,9 @@ func setup(input_prefix: String, at: Vector2, tint: Color, items: Node2D,
 	circle.radius = radius
 	shape.shape = circle
 	add_child(shape)
+	# On no layer, so the other body doesn't bump into this one. The mask
+	# stays on layer 1, where the table and walls are.
+	collision_layer = 0
 
 	var body := ColorRect.new()
 	body.size = Vector2(radius * 2.0, radius * 2.0)

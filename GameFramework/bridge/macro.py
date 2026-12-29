@@ -98,8 +98,8 @@ def heading(dx, dy) -> float:
 def _station_spots(stype) -> list[Spot]:
     """Slots along the station's outer edge, at least an item and a bit apart,
     middle first: three on the short Slicing / Assembling edges, five on the
-    long Cooking / Plating ones. GOTO parks at the middle; PLACE takes a free
-    one.
+    long Cooking / Plating ones. goto_spot() says which one GOTO parks at;
+    PLACE takes the nearest free one.
     """
     x0, y0, x1, y1 = _RECT[stype]
     if stype == "4":
@@ -162,6 +162,20 @@ def free_spots(stype, obs, ignore=None) -> list[Spot]:
     return [sp for sp in SPOTS[stype]
             if all(math.hypot(x - sp.drop[0], y - sp.drop[1]) > SLOT_CLEAR
                    for x, y in tags)]
+
+
+def goto_spot(stype, obs, body) -> Spot:
+    """The slot GOTO walks to: the first one (the middle). A body carrying
+    something goes straight to a slot it can put it down at instead, the
+    nearest if the first is taken, so PLACE needs no further step."""
+    first = SPOTS[stype][0]
+    carrying = body.get("carrying")
+    if carrying is None:
+        return first
+    free = free_spots(stype, obs, carrying)
+    if not free or first in free:
+        return first
+    return min(free, key=lambda sp: math.hypot(body["x"] - sp.x, body["y"] - sp.y))
 
 
 def where(x, y) -> str | None:
@@ -327,7 +341,7 @@ def project(obs, state, me, plan) -> dict:
     for a in plan:
         verb, arg = parse(a)
         if verb == "GOTO" and arg in SPOTS:
-            sp = SPOTS[arg][0]
+            sp = goto_spot(arg, view(), body)
             body.update(x=sp.x, y=sp.y, rot=sp.rot)
         elif verb == "PICK":
             t = int(arg)
@@ -421,7 +435,10 @@ def markers(obs, state, me, plan, running) -> list[list]:
             x, y = pos[int(arg)]
             pt = (x + MARK_OFFSET[0], y + MARK_OFFSET[1])
         elif verb == "GOTO" and arg in SPOTS:
-            pt = (SPOTS[arg][0].x, SPOTS[arg][0].y)
+            at = ((before.get("bodies") or {}).get(me) or {})
+            if at:
+                sp = goto_spot(arg, before, at)
+                pt = (sp.x, sp.y)
         elif verb == "PLACE":
             held = ((before.get("bodies") or {}).get(me) or {}).get("carrying")
             after = project(obs, state, me, plan[:i + 1])

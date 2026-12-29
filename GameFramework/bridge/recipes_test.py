@@ -14,7 +14,8 @@ import sys
 import order as order_mod
 from bridge import recipes
 from bridge.selftest import Rig
-from config import ICE_CREAM_FLAVORS, IDS, RECIPIES
+from config import (ICE_CREAM_FLAVORS, IDS, RECIPIES, STAGE_COLORS,
+                    STATION_COLORS)
 
 FOOD = (0, 1, 2, 3, 6, 7, 9, 10)
 # In the lane above the table, on no station. (selftest's TABLE spot is
@@ -63,6 +64,9 @@ def follow(order):
                 check(False, f"{s['says']!r}: nothing is {want}")
                 return
             used.append(tag)
+            ring = STAGE_COLORS.get(current(r, tag))
+            check(ring in (STATION_COLORS[s["at"]], "green_yellow"),
+                  f"  {current(r, tag)}'s ring points to {recipes.STATION_NAMES[s['at']]}")
             r.place(tag, s["at"])
         name = recipes.STATION_NAMES[s["at"]]
         if s["at"] == recipes.DELIVERY:

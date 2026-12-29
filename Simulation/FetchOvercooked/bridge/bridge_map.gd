@@ -246,6 +246,10 @@ func _on_config(config: Dictionary) -> void:
 	var bots: Array = config.get("bots", [])
 	for p in _players:
 		p.bot = p.player_name in bots
+	# Bodies can overlap; a player's own is drawn over the other.
+	for p in _players:
+		if p.player_name == _seat:
+			move_child(p, _players[-1].get_index())
 
 	add_child(_hud)
 	add_child(_banner)

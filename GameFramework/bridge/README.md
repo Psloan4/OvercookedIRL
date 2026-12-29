@@ -14,7 +14,8 @@ the real game about what an item becomes. Editing `config.py` changes both.
 
 Enter starts a round and restarts after time is up. P1 drives WASD + grab,
 P2 the arrow keys + its grab (see project.godot). The table is solid: walk
-around it and drop items across the edge onto a station.
+around it and drop items across the edge onto a station. The two bodies pass
+through each other.
 
 `--players 1` plays solo: the handshake tells Godot to spawn p1 only, and the
 logs list p1 alone. The rules are unchanged, so a lone body still has to stand
@@ -56,7 +57,7 @@ executor in Python walks, turns and grabs for them:
 
 | action | does |
 |---|---|
-| `GOTO:<1/2a/2b/3/4>` | walk to that station and face it; standing at a gated one attends it |
+| `GOTO:<1/2a/2b/3/4>` | walk to that station and face it (its middle, or the nearest free spot if you carry something and the middle is taken); standing at a gated one attends it |
 | `PICK:<tag>` | walk to that item and pick it up |
 | `PLACE` | put what you hold down on a free spot of the station you're at |
 | `STOP` | cancel and stand still |
@@ -122,19 +123,34 @@ driving, exactly as for a clicking player. `Planner` is the baseline: it takes
 
 ### A language model as the other cook
 
-`bridge.llm:OpenAIPlayer` gives a body to an OpenAI model. One-time setup, in
-the Python the game runs in: `pip install openai`, and put your key in the
-`OPENAI_API_KEY` environment variable.
+`bridge.llm:ClaudePlayer` gives a body to a Claude model, and
+`bridge.llm:OpenAIPlayer` to an OpenAI one. One-time setup, in the Python the
+game runs in:
+
+| player | package | key, as an environment variable | default model |
+|---|---|---|---|
+| `ClaudePlayer` | `pip install anthropic` | `ANTHROPIC_API_KEY` | `claude-haiku-5-5` |
+| `OpenAIPlayer` | `pip install openai` | `OPENAI_API_KEY` | `gpt-6-luna` |
+
+To save a key for good, use the name `OVERCOOKED_ANTHROPIC_KEY` or
+`OVERCOOKED_OPENAI_KEY`. Only this game reads those; under the usual name,
+other programs (Claude Code, for one) could start using your key as well. The
+usual name wins if both are set.
+
+Then:
 
     python -m bridge.llm check                  # does the key work, how fast are answers
-    python -m bridge.server --p1-control actions --p1 alice --p2-bot bridge.llm:OpenAIPlayer
+    python -m bridge.server --p1-control actions --p1 alice --p2-bot bridge.llm:ClaudePlayer
     python -m bridge.llm report                 # the last round: speed, idle time, tokens
 
-The default is `gpt-6-luna` at low effort. Name another model and effort
-(`none`, `low`, `medium`, `high`, ...; `default` sends none) after the class:
+Name another model and effort (`none`, `low`, `medium`, `high`, ...) after the
+class. The default effort is `low`. `none` turns thinking off, which not every
+model allows; `default` leaves effort out of the request:
 
-    python -m bridge.llm check gpt-6.2-sol low
-    python -m bridge.server --p1-control actions --p2-bot bridge.llm:OpenAIPlayer:gpt-6.2-sol:low
+    python -m bridge.llm check claude-sonnet-5-5 low
+    python -m bridge.server --p1-control actions --p2-bot bridge.llm:ClaudePlayer:claude-sonnet-5-5:low
+
+`check` uses Claude unless you name an OpenAI model, or just `openai`.
 
 The game never waits for the model: its body carries on with the last plan
 while the next answer is on its way. The model sees the orders, every item,
@@ -151,7 +167,8 @@ the text sent, the answer, seconds taken, tokens, and `idle`, the seconds the
 body had nothing to do meanwhile. `python -m bridge.llm_test` tests all of it
 without a key.
 
-To add another provider, subclass `llm.TaskPlayer` and write `call(text)`.
+To add another provider, subclass `llm.ModelPlayer` and write `connect()` and
+`call(text)`.
 
 ### Unattended runs
 

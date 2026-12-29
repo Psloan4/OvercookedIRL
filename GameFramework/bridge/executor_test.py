@@ -6,6 +6,8 @@ macro actions, and the real rules Engine scores what lands where. Checks:
 
   * GOTO reaches every station's spot without entering the table
   * PICK -> GOTO -> PLACE carries an item into each station's rect
+  * a body carrying something walks straight to a free slot, with no
+    sidestep before putting it down
   * a burger cooks end to end by macro actions alone
 
 Run: python -m bridge.executor_test
@@ -181,6 +183,44 @@ def main():
         ok &= check(all(r[0] == "done" for r in res) and macro.where(x, y) == s,
                     f"#{tag} -> {s}: {[r[0] + (' ' + r[1] if r[1] else '') for r in res]}"
                     f" lands in {macro.where(x, y)}")
+
+    print("no sidestep when the middle is taken")
+    for s in macro.STATIONS:
+        # Items to fill the first slots with; #0 is the one being carried.
+        for taken in range(1, 3):
+            w = World()
+            for tag, sp in zip((2, 3), macro.SPOTS[s][:taken]):
+                w.items[tag] = list(sp.drop)
+            run(w, "p1", "PICK:0")
+            obs = w.observe()
+            mark = [m for m in macro.markers(obs, w.state, "p1", [f"GOTO:{s}"], False)][0]
+            st1, _, _ = run(w, "p1", f"GOTO:{s}")
+            b = w.bodies["p1"]
+            x, y, rot = b.x, b.y, b.rot
+            st2, why, secs = run(w, "p1", macro.PLACE)
+            step, turned = math.hypot(b.x - x, b.y - y), abs(b.rot - rot)
+            ok &= check(st1 == st2 == "done" and b.carrying is None
+                        and step < 8.0 and turned < 0.2
+                        and math.hypot(x - mark[1], y - mark[2]) < 8.0,
+                        f"{s} with {taken} there: PLACE moved {step:.1f}px, turned "
+                        f"{math.degrees(turned):.0f} deg, {secs:.1f}s {why}")
+
+    w = World()
+    run(w, "p1", "PICK:0")
+    ex, obs = Executor("p1"), w.observe()
+    ex.start("GOTO:2b")
+    middle = macro.SPOTS["2b"][0]
+    for i in range(int(20.0 / DT)):
+        if i == 30:                 # while it is still walking
+            w.items[2] = list(middle.drop)
+        w.apply("p1", ex.step(obs))
+        obs = w.tick()
+        if ex.status != "running":
+            break
+    b = w.bodies["p1"]
+    ok &= check(ex.status == "done" and any(
+        math.hypot(b.x - sp.x, b.y - sp.y) < 8.0 for sp in macro.SPOTS["2b"][1:]),
+        "middle filled on the way: heads for an end instead")
 
     print("burger by macro actions")
     w = World()

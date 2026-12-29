@@ -204,6 +204,9 @@ STAGE_DESTINATION = {
 #Sets the destination of all complete states to the delivery station
 for state in COMPLETE_STATES.keys():
     STAGE_DESTINATION[state] = "4"
+#A finished ice cream's state is its flavor, not "ice_cream"
+for state in ICE_CREAM_FLAVORS:
+    STAGE_DESTINATION[state] = "4"
 
 # Item stage -> colour of its destination station (used to tint item rings).
 STAGE_COLORS = {

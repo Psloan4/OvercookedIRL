@@ -49,7 +49,7 @@ Anything else on the command line goes to every game:
     python -m bridge.host --games 2 --note "pilot day 1"
     python -m bridge.host --watch                         # see each simulation in a window
     python -m bridge.host --p2-bot bridge.bots:Planner    # one person plus a bot per game
-    python -m bridge.host --p2-bot bridge.llm:OpenAIPlayer   # one person plus an OpenAI model
+    python -m bridge.host --p2-bot bridge.llm:ClaudePlayer   # one person plus a Claude model
 
 ## 2. Join from each lab computer
 

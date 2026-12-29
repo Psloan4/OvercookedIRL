@@ -114,6 +114,7 @@ class Executor:
         self._phase = None
         self._path = []
         self._pose = None           # (x, y, rot) to end at
+        self._spot = None           # the station slot GOTO is heading for
         self._target_tag = None
         self._grab_at = None
         self._started = 0.0
@@ -163,6 +164,13 @@ class Executor:
             if body.get("carrying") is not None and self._phase != "confirm":
                 return self._fail("hands full")
 
+        if verb == "GOTO" and body.get("carrying") is not None \
+                and self._spot not in macro.free_spots(arg, obs, body["carrying"]):
+            # The partner put something there meanwhile: turn off to another
+            # slot now rather than after arriving.
+            if macro.goto_spot(arg, obs, body) is not self._spot:
+                self._plan(verb, arg, obs, body)
+
         if self._phase == "drive":
             cmd = self._drive(body, now)
             if cmd is not None:
@@ -203,7 +211,7 @@ class Executor:
         if verb == "GOTO":
             if arg not in macro.SPOTS:
                 return f"no station {arg!r}"
-            sp = macro.SPOTS[arg][0]
+            sp = self._spot = macro.goto_spot(arg, obs, body)
             self._pose = (sp.x, sp.y, sp.rot)
         elif verb == "PICK":
             tag = int(arg)

@@ -6,12 +6,14 @@
 Checks: players get seats and a third is turned away; a round starts only
 once both are ready; a click reaches the simulation as driving commands; each
 player gets view frames and only their own panel; a player who leaves and
-rejoins gets their seat back.
+rejoins gets their seat back. With --godot, also that the two bodies pass
+through each other.
 """
 
 from __future__ import annotations
 
 import argparse
+import math
 import socket
 import subprocess
 import sys
@@ -168,6 +170,43 @@ def run(with_godot):
             check(running is not None, "p1's panel shows the action running")
         sb = b.wait("state", lambda m: "view" in m)
         check(sb is not None and set(sb["panel"]) == {"p2"}, "p2 sees only its own panel")
+
+        if with_godot:
+            print("sharing a spot")
+            for peer in (a, b):
+                peer.send({"type": "choices", "ops": [
+                    {"op": "add", "action": "GOTO:2a", "via": "panel"}]})
+
+            def together(m):
+                p1, p2 = (m["view"]["bodies"][p] for p in ("p1", "p2"))
+                return math.hypot(p1["x"] - p2["x"], p1["y"] - p2["y"]) < 16
+            check(a.wait("state", together, timeout=25) is not None,
+                  "both bodies stand at Slicing at once: neither blocks the other")
+
+            print("placing where the middle is taken")
+            tag = next(t for t in ("1", "2", "3") if f"PICK:{t}" != pick)
+            a.send({"type": "choices", "ops": [
+                {"op": "add", "action": x, "via": "panel"}
+                for x in ("PLACE", f"PICK:{tag}", "GOTO:2a", "PLACE")]})
+            path, places = [], 0
+
+            def second_place(m):
+                nonlocal places
+                if m["panel"]["p1"]["current"] == "PLACE":
+                    if not path or path[-1] is None:
+                        places += 1
+                    body = m["view"]["bodies"]["p1"]
+                    path.append((body["x"], body["y"]))
+                    return places == 2 and body["carrying"] is None
+                if path and path[-1] is not None:
+                    path.append(None)
+                return False
+            ended = a.wait("state", second_place, timeout=30)
+            last = path[len(path) - path[::-1].index(None):] if None in path else []
+            moved = max((math.hypot(x - last[0][0], y - last[0][1])
+                         for x, y in last), default=999)
+            check(ended is not None and moved < 8,
+                  f"the second item goes down with no sidestep ({moved:.0f} px)")
 
         print("leaving and rejoining")
         b.close()
