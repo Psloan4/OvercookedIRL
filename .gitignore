@@ -1,5 +1,14 @@
+# Python
 __pycache__/
 *.pyc
 .venv/
+
+# Editor settings
 .vscode/
+
+# Recorded games
 GameFramework/logs/
+
+# ROS (catkin) build output: rebuild with catkin_make from Fetch/
+Fetch/build/
+Fetch/devel/

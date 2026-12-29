@@ -1,0 +1,17 @@
+# Everything this repo needs except Godot and ROS (see README.md).
+# Install:  pip install -r requirements.txt
+
+# Rules, simulator, cameras
+numpy
+opencv-python>=4.7       # tag detection; generateImageMarker needs 4.7
+
+# Live game (GameFramework/main.py)
+PySide6
+pygame
+
+# Language-model cooks (bridge/llm.py); only needed if you use one
+anthropic
+openai
+
+# aruco_generator.py
+matplotlib
