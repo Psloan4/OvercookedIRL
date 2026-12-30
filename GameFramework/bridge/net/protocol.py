@@ -67,6 +67,10 @@ class LineReader:
             if not line.strip():
                 continue
             try:
-                yield json.loads(line.decode(ENCODING))
+                msg = json.loads(line.decode(ENCODING))
             except (ValueError, UnicodeDecodeError) as e:
                 yield {"type": "error", "message": f"bad frame: {e}"}
+                continue
+            if not isinstance(msg, dict):
+                msg = {"type": "error", "message": "bad frame: not a JSON object"}
+            yield msg

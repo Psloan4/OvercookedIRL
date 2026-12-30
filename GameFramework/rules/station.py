@@ -69,9 +69,17 @@ class Station:
         return self.x <= px < self.x + self.w and self.y <= py < self.y + self.h
 
     def reset(self):
-        """Clear all in-progress scans (used when a new round starts)."""
+        """Forget everything from the last round (used when a new one starts).
+
+        The simulator's clock goes back to 0 each round, so a time left over
+        from the last one would look like it is still to come.
+        """
         self.state = self.READY
         self.scans.clear()
+        self.combine_ready.clear()
+        self.target = None
+        self.target_last_seen = 0
+        self.player_last_seen = 0
 
     def shift_time(self, delta: float):
         """Push every wall-clock anchor forward by `delta` seconds.

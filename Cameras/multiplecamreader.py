@@ -211,7 +211,8 @@ def main():
     ap.add_argument(
         "--clean",
         action="store_true",
-        help="Displays only the raw camera input without detecting tags"
+        help="Don't look for tags, so the window and dashboard show plain pictures "
+             "(the camera streams always do)"
     )
     args = ap.parse_args()
 
@@ -287,7 +288,9 @@ def main():
                     display = annotate_frame(display, cam_index, ids)
                 dashboard_frames.append(display)
                 if args.stream:
-                    publish(f"cam/{cam_index}", display)
+                    # The plain picture: the game looks for the tags itself, and
+                    # outlines drawn over them make them unreadable.
+                    publish(f"cam/{cam_index}", frame)
 
             dashboard = build_dashboard(
                 dashboard_frames,

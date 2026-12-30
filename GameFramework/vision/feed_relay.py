@@ -1,5 +1,6 @@
 import cv2
 import threading
+import time
 
 
 class FeedRelay:
@@ -11,19 +12,21 @@ class FeedRelay:
     recent decoded frame. On a network MJPEG stream this is the difference
     between "always the freshest frame" and "frames that fall seconds behind
     reality as the game runs".
+
+    If the feed stops, the last frame stays up while the reader thread keeps
+    trying to open the feed again.
     """
 
+    RETRY_SECONDS = 1.0     # without a frame before opening the feed again
+
     def __init__(self, feed_fp):
+        self.feed_fp = feed_fp
         self.cap = cv2.VideoCapture(feed_fp)
         if not self.cap.isOpened():
             raise RuntimeError(f"Could not open video feed: {feed_fp}")
 
-        # Ask the backend to keep at most one buffered frame (honored by some
-        # backends; the reader thread below handles the rest).
-        try:
-            self.cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
-        except Exception:
-            pass
+        self._keep_newest()
+        self._backend = int(self.cap.get(cv2.CAP_PROP_BACKEND))
 
         self.frame = None
         self.frame_height = None
@@ -35,15 +38,44 @@ class FeedRelay:
         self._thread = threading.Thread(target=self._reader, daemon=True)
         self._thread.start()
 
+    def _keep_newest(self):
+        # Ask the backend to keep at most one buffered frame (honored by some
+        # backends; the reader thread handles the rest).
+        try:
+            self.cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+        except Exception:
+            pass
+
     def _reader(self):
         """Continuously grab frames, keeping only the newest one."""
+        last_good = time.monotonic()
+        lost = False
         while self._running:
             ret, frame = self.cap.read()
-            if not ret or frame is None:
-                # Transient network/decode hiccup; keep going.
+            if ret and frame is not None:
+                if lost:
+                    print(f"[camera] {self.feed_fp} is back")
+                    lost = False
+                last_good = time.monotonic()
+                with self._lock:
+                    self._latest = frame
                 continue
-            with self._lock:
-                self._latest = frame
+
+            # A hiccup, or the feed is gone. A dead feed fails at once, so
+            # pause rather than spin.
+            time.sleep(0.05)
+            if time.monotonic() - last_good < self.RETRY_SECONDS:
+                continue
+            if not lost:
+                print(f"\033[31m[WARN]\033[0m Lost the camera feed {self.feed_fp}; "
+                      "the game is showing its last picture. Reconnecting...")
+                lost = True
+            self.cap.release()
+            # Only the backend that worked before: left to try the others,
+            # OpenCV can hang on a stream that is just coming back.
+            self.cap = cv2.VideoCapture(self.feed_fp, self._backend)
+            self._keep_newest()
+            last_good = time.monotonic()
 
     def update_image(self):
         """
