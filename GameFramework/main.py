@@ -109,7 +109,6 @@ class OvercookedIRLApp:
         if self.debug:
             print("Created", ", ".join(s.name for s in self.stations.values()))
         self.final_station = FinalStation(
-            self.final_feed_relay,
             self.item_handler,
             self.order_handler,
             FINAL_STATION_DEF,
@@ -309,7 +308,7 @@ class OvercookedIRLApp:
         if frame is None:
             return
 
-        tags = self._detect_tags(frame)
+        tags = self.detector.tag_centres(frame)
 
         for tag_id, _cx, _cy in tags:
             self.item_handler.create_item(tag_id)
@@ -346,7 +345,11 @@ class OvercookedIRLApp:
         if item_complete:
             self.sounds.play_item_progressed()
 
-        final_status = self.final_station._tick()
+        final_frame = self.final_feed_relay.frame
+        if final_frame is None:
+            final_status = self.final_station.empty_status()
+        else:
+            final_status = self.final_station.process(self.detector.tag_centres(final_frame))
         # Each delivered record carries its own score (see delivery.POINTS).
         for record in final_status.get("delivered_items", []):
             self.inc_points(record["points"])
@@ -366,15 +369,6 @@ class OvercookedIRLApp:
         if self.actions_window is not None:
             self.actions_window.update_view(render_list, self.order_handler.orders, action_statuses)
 
-    def _detect_tags(self, frame) -> list[tuple[int, float, float]]:
-        """Return (tag_id, center_x, center_y) for every tag in the frame."""
-        corners, ids = self.detector.detect(frame)
-        tags = []
-        for c, tag_id in zip(corners, ids):
-            pts = c.reshape(-1, 2)
-            tags.append((tag_id, float(pts[:, 0].mean()), float(pts[:, 1].mean())))
-        return tags
-
     @staticmethod
     def _in_zone(px: float, py: float, zone: dict) -> bool:
         return (zone["x"] <= px < zone["x"] + zone["w"]
@@ -389,7 +383,7 @@ class OvercookedIRLApp:
             if frame is None or zone is None:
                 present[zone_key] = True
                 continue
-            tags = self._detect_tags(frame)
+            tags = self.detector.tag_centres(frame)
             present[zone_key] = any(
                 tag_id in PLAYER_TAG_IDS and self._in_zone(cx, cy, zone)
                 for tag_id, cx, cy in tags

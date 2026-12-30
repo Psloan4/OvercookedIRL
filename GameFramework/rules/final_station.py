@@ -1,7 +1,5 @@
-from vision.aruco_tag_detector import ArucoTagDetector
-from vision.feed_relay import FeedRelay
 from rules.item import Item, ItemHandler
-from rules.order import Order, OrderHandler
+from rules.order import OrderHandler
 from config import BASE_STATES
 from rules.delivery import resolve_delivery, SCORED
 
@@ -10,11 +8,10 @@ class FinalStation:
     COMPLETE = "complete"
     UNCOMPLETE = "uncomplete"
 
-    # Set True to log final-camera detections each tick (diagnostic only).
+    # Set True to log what is seen at Delivery each tick (diagnostic only).
     DEBUG = False
 
-    def __init__(self, feed_relay, item_handler, order_handler, station_def):
-        self.feed_relay: FeedRelay = feed_relay
+    def __init__(self, item_handler, order_handler, station_def):
         self.item_handler: ItemHandler = item_handler
         self.order_handler: OrderHandler = order_handler
         self.x = station_def["x"]
@@ -23,7 +20,6 @@ class FinalStation:
         self.h = station_def["h"]
         self.type = station_def.get("type", "4")
         self.required_frames = station_def.get("required_frames", 2)
-        self.tag_det: ArucoTagDetector = ArucoTagDetector("DICT_4X4_50")
         self.frames_seen: dict[int, int] = {}
 
     def contains(self, px: float, py: float) -> bool:
@@ -32,33 +28,17 @@ class FinalStation:
     def reset(self):
         self.frames_seen.clear()
 
-    def _detect_tags(self, image) -> list[tuple[int, float, float]]:
-        corners, ids = self.tag_det.detect(image)
-        tags = []
-        for c, tag_id in zip(corners, ids):
-            pts = c.reshape(-1, 2)
-            tags.append((tag_id, float(pts[:, 0].mean()), float(pts[:, 1].mean())))
-        return tags
-
-    def _tick(self):
-        image = self.feed_relay.get_frame()
-        if image is None:
-            if self.DEBUG:
-                print("[FINAL] no frame from final camera (cam/1)")
-            return self.empty_status()
-        return self.process(self._detect_tags(image))
-
     @staticmethod
     def empty_status() -> dict:
+        """What process() returns, for a tick with nothing to go on."""
         return {"state": FinalStation.UNCOMPLETE, "delivered": [],
                 "delivered_items": [], "ids": [], "scans": {}, "positions": {}}
 
     def process(self, tags: list[tuple[int, float, float]]) -> dict:
-        """Run the delivery rule over already-located tags.
+        """Run the delivery rule over the tags in view.
 
-        Split out from _tick so callers that know where things are without a
-        camera -- the Godot bridge, tests -- reuse this instead of copying it.
-        tags are (tag_id, cx, cy) in full-frame pixel coords.
+        tags are (tag_id, cx, cy), in the same pixel coords as station_def.
+        The live game finds them with a camera, the simulator is told.
         """
         # tag -> position normalized (0..1) within the station region, for the UI.
         positions = {

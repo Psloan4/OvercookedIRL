@@ -44,9 +44,6 @@ class FakeFeed:
     def update_image(self):
         pass
 
-    def get_frame(self):
-        return self.frame
-
 
 class CountingSounds(SoundEffectPlayer):
     """The real sounds, counting the points sound."""

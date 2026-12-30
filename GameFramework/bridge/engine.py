@@ -128,8 +128,7 @@ class Engine:
         self.items = ItemHandler()
         self.orders = OrderHandler(DEBUG=debug, clock=clock)
         self.stations = build_stations(self.items, clock, debug)
-        # feed_relay is None: we only ever call process(), never _tick().
-        self.final = FinalStation(None, self.items, self.orders, bridge_final_def())
+        self.final = FinalStation(self.items, self.orders, bridge_final_def())
 
     def start(self, seed=None):
         """Begin the round. Items are created lazily, exactly as the camera

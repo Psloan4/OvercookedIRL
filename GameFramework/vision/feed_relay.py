@@ -125,9 +125,6 @@ class FeedRelay:
 
         return self.frame[y1:y2, x1:x2]
 
-    def get_frame(self):
-        return self.frame
-
     def release(self):
         self._running = False
         if self._thread.is_alive():

@@ -118,6 +118,15 @@ class ArucoTagDetector:
         ids_list = [int(x) for x in ids.flatten().tolist()]
         return corners, ids_list
 
+    def tag_centres(self, image_bgr: np.ndarray) -> list[tuple[int, float, float]]:
+        """(tag_id, x, y) for every tag in the picture, in pixels."""
+        corners, ids = self.detect(image_bgr)
+        tags = []
+        for c, tag_id in zip(corners, ids):
+            pts = c.reshape(-1, 2)
+            tags.append((tag_id, float(pts[:, 0].mean()), float(pts[:, 1].mean())))
+        return tags
+
     def detect_ids(self, image_bgr: np.ndarray) -> list[int]:
         _corners, ids = self.detect(image_bgr)
         return ids

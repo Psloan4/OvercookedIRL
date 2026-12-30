@@ -136,7 +136,7 @@ class FinalStationWindow(QWidget):
         self._reposition()
 
     def update_view(self, final_status: dict, item_handler):
-        """Called once per scan-tick with FinalStation._tick()'s output."""
+        """Called once per scan-tick with FinalStation.process()'s output."""
         positions = final_status.get("positions", {})
         scans = final_status.get("scans", {})
 

@@ -3,7 +3,7 @@
 Reuses the real Station, ItemHandler, OrderHandler and actions.py, driven by a
 fake clock, so game rules can't drift out of sync. This file owns only what the
 physical world normally provides: item locations, agent positions, action times.
-Delivery is reimplemented here because final_station.py needs the camera.
+It delivers through rules/delivery.py directly, since items here have no positions.
 
 Run `python -m sim.world` from GameFramework/.
 """
