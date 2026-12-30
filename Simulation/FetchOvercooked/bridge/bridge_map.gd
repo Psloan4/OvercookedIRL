@@ -4,7 +4,8 @@ extends Node2D
 ## observations to it every physics frame and applies what comes back.
 ##
 ## Nothing here is hand-placed: the table, station rects, colours and the tag
-## pool all come from config.py, so editing config.py moves the Godot world.
+## pool all come from config.py and config_looks.py, so editing those changes
+## the Godot world.
 ##
 ## Godot world units == config.py's full-frame pixel coords (identity), so a
 ## station rect is used verbatim. Change WORLD_SCALE in bridge_arena.gd to rescale.
@@ -26,7 +27,7 @@ const FALLBACK_RADIUS := 16.0
 # How close a body must be to a gated station's rect to attend it. A body
 # attends at most ONE station -- the nearest -- because the gated rects sit
 # side by side and any padding large enough to be reachable overlaps them.
-# PLAYER_ZONES can't be reused: those rects live in each station's own camera
+# config_cameras.PLAYER_ZONES can't be reused: those rects live in each station's own camera
 # frame, not table space.
 const PRESENCE_REACH := 70.0
 

@@ -308,15 +308,15 @@ Everything the rules need, per tick:
 - `now`: game seconds. **Godot owns the clock** (via `rules/station.py`'s `clock=`
   hook), so pausing Godot pauses the rules and faster-than-realtime works.
 
-## What does not transfer from config.py
+## What does not transfer from the live game's settings
 
-`PLAYER_ZONES` rects live in each gated station's *own camera frame*, not table
+`config_cameras.PLAYER_ZONES` rects live in each gated station's *own camera frame*, not table
 space, so Godot can't use them. `bridge_map.gd` derives presence from proximity
 to the station rect instead (`PRESENCE_REACH`), assigning each body to the nearest
 gated station only -- the gated rects sit side by side, so any reachable padding
 would otherwise overlap them and let one body attend all three.
 
-`FINAL_STATION_DEF`'s rect had the same problem -- it is a crop in the *delivery*
+`config_cameras.DELIVERY_REGION` has the same problem -- it is a crop in the *delivery*
 camera's frame, not table space. So the board's real size lives in
 `FINAL_STATION_CM` (2.5ft x 1ft, five sections of two blocks) and
 `FINAL_STATION_TABLE_RECT` derives its place in table space from that: stood on
@@ -333,7 +333,7 @@ The four station rects exactly tile `TABLE_REGION`, and each one touches a
 different outer edge (Cooking left, Slicing top, Assembling bottom, Plating
 right), so a solid table with bodies walking around it reaches everything.
 
-Item art is the live game's own PNGs. `ASSET_MAP` names files under
+Item art is the live game's own PNGs. `config_looks.ASSET_MAP` names files under
 `GameFramework/assets/`, outside `res://`, so importing them into the Godot
 project would mean a second copy that drifts. Instead `client_config()` sends
 `assets_dir` as an absolute path and `bridge_item.gd` loads each file at

@@ -6,7 +6,7 @@ from PySide6.QtCore import Qt
 from ui.final_window import FinalStationWindow
 from ui.orders import OrderRail
 from ui.table_view import TableView
-from config import FINAL_STATION_DEF
+from config_cameras import DELIVERY_REGION
 
 
 def fmt_mmss(seconds: int) -> str:
@@ -124,7 +124,7 @@ class GamePage(QWidget):
         # the table (opt-in).
         self.delivery_panel = None
         if show_delivery:
-            self.delivery_panel = FinalStationWindow(FINAL_STATION_DEF, embedded=True)
+            self.delivery_panel = FinalStationWindow(DELIVERY_REGION, embedded=True)
             bottom = QHBoxLayout()
             bottom.setSpacing(16)
             bottom.addWidget(self.delivery_panel, 1)  # ~25% width

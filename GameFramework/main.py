@@ -15,11 +15,16 @@ from vision.aruco_tag_detector import ArucoTagDetector
 from ui.sound import SoundEffectPlayer
 
 from ui.style import APP_QSS
-from config import STATION_CAMERA_DEV, FINAL_CAMERA_DEV, GAME_SECONDS, TICK_MS, FINAL_STATION_DEF, TABLE_REGION, PLAYER_CAMS, PLAYER_ZONES, PLAYER_TAG_IDS, STAGE_COLORS
+from config import GAME_SECONDS, FINAL_STATION_DEF, TABLE_REGION
+from config_cameras import (STATION_CAMERA_DEV, FINAL_CAMERA_DEV, DELIVERY_REGION,
+                            PLAYER_CAMS, PLAYER_ZONES, PLAYER_TAG_IDS)
+from config_looks import DELIVERY_PANEL, DELIVERY_WINDOW, STAGE_COLORS
 from ui.pages import StartPage, GamePage, EndPage
 from ui.final_window import FinalStationWindow
 from ui.actions_window import ActionsWindow
 
+
+TICK_MS = 16  # ~60 FPS UI update
 
 # how many seconds of "get ready" countdown after Start is clicked (also
 # replayed when resuming from a pause).
@@ -111,20 +116,20 @@ class OvercookedIRLApp:
         self.final_station = FinalStation(
             self.item_handler,
             self.order_handler,
-            FINAL_STATION_DEF,
+            {**FINAL_STATION_DEF, **DELIVERY_REGION},
         )
 
         # Optional second window mirroring the delivery station in real time.
-        # Enabled by the --final-station CLI flag, or by show_window in config.
+        # Enabled by the --final-station CLI flag, or by DELIVERY_WINDOW in config_looks.
         self.final_window = (
-            FinalStationWindow(FINAL_STATION_DEF)
-            if (show_final_window or FINAL_STATION_DEF.get("show_window")) else None
+            FinalStationWindow(DELIVERY_REGION)
+            if (show_final_window or DELIVERY_WINDOW) else None
         )
 
         # The delivery station can also be embedded as a panel inside the main
-        # window (left of the table). Opt-in via --final-embedded or config's
-        # embed_window; independent of the pop-out window above.
-        self._embed_final = embed_final_window or FINAL_STATION_DEF.get("embed_window", False)
+        # window (left of the table). Opt-in via --final-embedded or
+        # config_looks.DELIVERY_PANEL; independent of the pop-out window above.
+        self._embed_final = embed_final_window or DELIVERY_PANEL
 
         self.detector = ArucoTagDetector("DICT_4X4_50")
 
@@ -466,13 +471,13 @@ if __name__ == "__main__":
     parser.add_argument(
         "--final-station",
         action="store_true",
-        help="Open the delivery-station window (overrides config's show_window).",
+        help="Open the delivery-station window (overrides DELIVERY_WINDOW in config_looks.py).",
     )
     parser.add_argument(
         "--final-embedded",
         action="store_true",
         help="Embed the delivery station as a panel inside the main window "
-             "(left of the table); overrides config's embed_window.",
+             "(left of the table); overrides DELIVERY_PANEL in config_looks.py.",
     )
     parser.add_argument(
         "--playerless",

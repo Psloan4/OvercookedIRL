@@ -14,8 +14,8 @@ import sys
 from rules import order as order_mod
 from bridge import recipes
 from bridge.tests.selftest import Rig
-from config import (ICE_CREAM_FLAVORS, IDS, RECIPIES, STAGE_COLORS,
-                    STATION_COLORS)
+from config import ICE_CREAM_FLAVORS, IDS, RECIPIES
+from config_looks import STAGE_COLORS, STATION_COLORS
 
 FOOD = (0, 1, 2, 3, 6, 7, 9, 10)
 # In the lane above the table, on no station. (selftest's TABLE spot is

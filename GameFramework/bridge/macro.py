@@ -19,8 +19,9 @@ from __future__ import annotations
 import math
 
 from bridge.engine import FOOD_TAGS, bridge_final_def
-from config import (FINAL_STATION_SECTIONS, IDS, STAGE_COLORS, STATION_COLORS,
-                    STATION_DEFS, STATION_NAMES, TABLE_REGION)
+from config import (FINAL_STATION_SECTIONS, IDS, STATION_DEFS, STATION_NAMES,
+                    TABLE_REGION)
+from config_looks import STAGE_COLORS, STATION_COLORS
 
 # --- Vocabulary -------------------------------------------------------------
 
@@ -292,8 +293,8 @@ _SPLIT_COLOR = "#9acd32"
 
 def colors(obs, state, me, ids) -> dict[str, str]:
     """Station colour for each action that involves one, in the colours the
-    arena uses: GOTO and PLACE get their station's (config.STATION_COLORS);
-    PICK gets the station the item goes to next (config.STAGE_COLORS), the
+    arena uses: GOTO and PLACE get their station's (config_looks.STATION_COLORS);
+    PICK gets the station the item goes to next (config_looks.STAGE_COLORS), the
     same colour as the ring drawn around that item. The button text already
     says where the item is now. STOP and finished-with items get none."""
     body = (obs.get("bodies") or {}).get(me) or {}

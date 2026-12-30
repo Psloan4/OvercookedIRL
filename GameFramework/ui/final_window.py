@@ -2,8 +2,7 @@
 Second, standalone window that mirrors the delivery (final) station in real
 time.
 
-Toggle it with FINAL_STATION_DEF["show_window"]
-in config.py.
+Toggle it with DELIVERY_WINDOW in config_looks.py.
 """
 
 from PySide6.QtWidgets import QWidget, QLabel, QGraphicsOpacityEffect
@@ -11,7 +10,7 @@ from PySide6.QtCore import Qt, QRect, QVariantAnimation, QEasingCurve
 from PySide6.QtGui import QPainter, QColor, QBrush, QPen
 
 from ui.item_icons import TagIcon, load_base_pixmap
-from config import STATION_COLORS
+from config_looks import STATION_COLORS
 
 
 def _blend(hex_color: str, other: str, t: float) -> QColor:
@@ -55,13 +54,13 @@ class _DeliveryFlash(QLabel):
 
 
 class FinalStationWindow(QWidget):
-    def __init__(self, station_def, parent=None, embedded=False):
+    def __init__(self, region, parent=None, embedded=False):
         super().__init__(parent)
         self.embedded = embedded
         self.setWindowTitle("OvercookedIRL - Delivery")
         self.setObjectName("FinalStationWindow")
 
-        self.color = station_def.get("color") or STATION_COLORS["4"]
+        self.color = STATION_COLORS["4"]
         self._counter_fill = _blend(self.color, "#ffffff", 0.82)
         self._counter_edge = _blend(self.color, "#ffffff", 0.15)
 
@@ -73,7 +72,7 @@ class FinalStationWindow(QWidget):
             self.setStyleSheet(
                 "QWidget#FinalStationWindow { background: transparent; }"
             )
-            self._aspect = station_def["h"] / station_def["w"]  # tall, not wide
+            self._aspect = region["h"] / region["w"]  # tall, not wide
             self._title_h = 60  # room for the station-sized label
         else:
             # Standalone pop-out window keeps its dark theme + horizontal counter.
@@ -82,7 +81,7 @@ class FinalStationWindow(QWidget):
             )
             self.resize(760, 320)
             self.setMinimumSize(360, 180)
-            self._aspect = station_def["w"] / station_def["h"]
+            self._aspect = region["w"] / region["h"]
             self._title_h = 32
 
         self._icons: dict[int, TagIcon] = {}

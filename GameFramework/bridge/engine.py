@@ -24,16 +24,13 @@ from config import (
     FINAL_STATION_SECTIONS,
     GAME_SECONDS,
     GRACE_SECONDS,
-    STATION_COLORS,
-    STAGE_COLORS,
-    PLAYER_ZONES,
     TABLE_REGION,
     TABLE_CM,
-    ASSET_MAP,
-    COMPLETE_STATE_ITEM_TYPE,
     COMPLETE_STATES,
     IDS,
 )
+from config_looks import (ASSET_MAP, COMPLETE_STATE_ITEM_TYPE, STAGE_COLORS,
+                          STATION_COLORS)
 from rules.final_station import FinalStation
 from rules.item import ItemHandler
 from rules.order import OrderHandler
@@ -70,17 +67,17 @@ def order_icons() -> dict:
 
 
 def bridge_final_def() -> dict:
-    """FINAL_STATION_DEF with its delivery-camera crop swapped for the board's
-    place in table space -- the one frame observations arrive in."""
+    """FINAL_STATION_DEF with the board's place in table space -- the one frame
+    observations arrive in."""
     x, y, w, h = FINAL_STATION_TABLE_RECT
     return {**FINAL_STATION_DEF, "x": x, "y": y, "w": w, "h": h}
 
 
 def client_config() -> dict:
-    """The subset of config.py a body simulator needs: geometry and cosmetics.
+    """The subset of the settings a body simulator needs: geometry and cosmetics.
 
     Sent once on connect so Godot builds its stations, zones, colours and
-    sprites from config.py rather than a hand-kept copy. The semantic rules
+    sprites from them rather than a hand-kept copy. The semantic rules
     (recipes, combinations, burn paths, order weights) are deliberately absent
     -- the client never interprets them, this engine does.
     """
@@ -95,16 +92,16 @@ def client_config() -> dict:
                 "name": d["name"],
                 "x": d["x"], "y": d["y"], "w": d["w"], "h": d["h"],
                 "player_zone": d.get("player_zone"),
-                "color": d.get("color"),
+                "color": STATION_COLORS[d["id"]],
             }
             for d in STATION_DEFS
         ],
         "final_station": {
-            **{k: bridge_final_def()[k] for k in ("x", "y", "w", "h", "color")},
+            **{k: bridge_final_def()[k] for k in ("x", "y", "w", "h")},
+            "color": STATION_COLORS[FINAL_STATION_DEF["id"]],
             "cm": list(FINAL_STATION_CM),
             "sections": list(FINAL_STATION_SECTIONS),
         },
-        "player_zones": {k: dict(v) for k, v in PLAYER_ZONES.items()},
         "station_colors": dict(STATION_COLORS),
         "stage_colors": dict(STAGE_COLORS),
         "assets": {k: dict(v) for k, v in ASSET_MAP.items()},

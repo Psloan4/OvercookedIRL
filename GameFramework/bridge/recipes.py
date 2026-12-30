@@ -11,8 +11,8 @@ COMPLETE_STATES), add its recipe here; recipes_test fails until you do.
 
 from __future__ import annotations
 
-from config import (ASSET_MAP, COMPLETE_STATES, FINAL_STATION_DEF,
-                    STATION_COLORS, STATION_DEFS, STATION_NAMES)
+from config import COMPLETE_STATES, STATION_DEFS, STATION_NAMES
+from config_looks import ASSET_MAP, STATION_COLORS
 
 DELIVERY = "4"
 
@@ -107,7 +107,6 @@ def _gated(stype) -> bool:
 def for_client() -> dict:
     """What the Instructions screen draws: the open orders' recipes, with
     pictures, station names and colours resolved, plus the tips."""
-    colors = {**STATION_COLORS, DELIVERY: FINAL_STATION_DEF["color"]}
     item = lambda state: {"state": state, "label": label(state), "art": art(state)}
     out = []
     for order in active_orders():
@@ -123,7 +122,7 @@ def for_client() -> dict:
                 "takes": [item(t) for t in s["takes"]],
                 "makes": item(s["makes"]) if s["makes"] else None,
                 "station": {"id": s["at"], "name": STATION_NAMES[s["at"]],
-                            "color": colors[s["at"]]},
+                            "color": STATION_COLORS[s["at"]]},
                 "seconds": seconds(s),
                 "stand": _gated(s["at"]),
             } for s in r["steps"]],

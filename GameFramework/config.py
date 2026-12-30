@@ -1,49 +1,13 @@
-# --- Camera sources ---------------------------------------------------------
-# On the camera PC (PC-B) the cameras are local indices, but on the dev PC
-# (PC-A) there are no cameras attached, so we read them over the network from
-# the MJPEG stream that multiplecamreader.py --stream serves.
-#
-# These depend on the computer you're on, so don't edit them here: copy
-# local_settings.example.py to local_settings.py (git ignores it) and set
-# them there. These are the lab's defaults.
-try:
-    import local_settings as _local
-except ModuleNotFoundError:
-    _local = None
+"""The game itself: stations, items, recipes, orders and timing.
 
-CAMERA_HOST = getattr(_local, "CAMERA_HOST", "10.55.11.161")
-CAMERA_PORT = 8080
+Used by the live game and the simulator. An edit here marks older game logs as
+recorded under different rules. Settings that don't change the rules are in:
 
-STATION_CAMERA_DEV = getattr(_local, "STATION_CAMERA_DEV",
-                             f"http://{CAMERA_HOST}:{CAMERA_PORT}/cam/0")
-FINAL_CAMERA_DEV = getattr(_local, "FINAL_CAMERA_DEV",
-                           f"http://{CAMERA_HOST}:{CAMERA_PORT}/cam/1")
+  config_cameras.py   camera addresses, and where to look in each picture
+  config_looks.py     colours, pictures and sounds
+"""
+
 GAME_SECONDS = 150 # in seconds
-TICK_MS = 16  # ~60 FPS UI update
-
-# --- Player presence --------------------------------------------------------
-PLAYER_TAG_IDS = {11, 12}   # head tags, one per player (kept clear of food ids 0-10)
-
-PLAYER_CAMS = {
-    "2a": f"http://{CAMERA_HOST}:{CAMERA_PORT}/cam/4",
-    "2b": f"http://{CAMERA_HOST}:{CAMERA_PORT}/cam/2",
-    "3":  f"http://{CAMERA_HOST}:{CAMERA_PORT}/cam/3",
-}
-PLAYER_ZONES = {
-    "2a": dict(x=2, y=0,  w=632, h=421),   # camera 4
-    "2b": dict(x=1, y=31, w=636, h=395),   # camera 2
-    "3":  dict(x=25, y=165, w=603, h=311), # camera 3
-}
-
-# --- Destination colours (UI guidance) --------------------------------------
-# Each station has a signature colour so players can match item -> zone by colour.
-STATION_COLORS = {
-    "1":  "#ef4444",   # Cooking   (red)
-    "2a": "#3b82f5",   # Slicing   (blue)
-    "2b": "#22c55e",   # Combining (green)
-    "3":  "#facc15",   # Plating   (yellow)
-    "4":  "#a855f7",   # Delivery  (purple)
-}
 
 # A station is known by its id everywhere in the code: "1", "2a", "2b", "3", and
 # "4" for Delivery (FINAL_STATION_DEF). accepts lists the item states it works on,
@@ -54,8 +18,7 @@ STATION_DEFS = [
          x=7, y=110, w=155, h=322, scan_time=12, burn_time=12,
          accepts=tuple(["raw_patty", "cooked_patty", "cheese_patty", "sliced_fries", "cooked_fries", "raw_pizza", "cooked_pizza"]),
          burn_type=tuple(["cooked_patty", "cheese_patty", "cooked_fries", "cooked_pizza"]),
-         combinable=[],
-         color=STATION_COLORS["1"]),
+         combinable=[]),
     #Station 2a: Slicing
     dict(id="2a", name="Slicing",
          x=7 + 155, y=110, w=253, h=155, scan_time=4,
@@ -63,7 +26,6 @@ STATION_DEFS = [
          burn_type=tuple([]),
          combinable=[],
          player_zone="2a",
-         color=STATION_COLORS["2a"],
          cook_one = True),
     #Station 2b: Combine 
     dict(id="2b", name="Assembling",
@@ -72,7 +34,6 @@ STATION_DEFS = [
          burn_type=tuple([]),
          combinable=["sliced_cheese","cooked_patty", "cooked_fries", "sauced_dough"],
          player_zone="2b",
-         color=STATION_COLORS["2b"],
          cook_one=True,
          combine_both=False),
     #Station 3: Plating
@@ -82,21 +43,13 @@ STATION_DEFS = [
          burn_type=tuple(["vanilla", "chocolate", "strawberry"]),
          combinable=[],
          player_zone="3",
-         color=STATION_COLORS["3"],
          cook_one=True),
 ]
 
 FINAL_STATION_DEF = dict(
     id="4",
     name="Delivery",
-    x=186,
-    y=9,
-    w=223,
-    h=84,
-    required_frames=2,
-    show_window=True,  # pop the delivery station out into its own window
-    embed_window=False,  # instead/also show it as a panel inside the main window
-    color=STATION_COLORS["4"],
+    required_frames=2,  # detections in a row before an item counts as delivered
 )
 
 # Station id -> the name players see.
@@ -169,17 +122,6 @@ ICE_CREAM_FLAVORS = [
     "vanilla", "chocolate", "strawberry"
 ]
 
-# Which ASSET_MAP item type owns each complete state's icon (for order tickets).
-COMPLETE_STATE_ITEM_TYPE = {
-    "complete_burger": "BURGER",
-    "complete_fries":  "FRIES",
-    "complete_cheese_fries": "FRIES",
-    "complete_pizza":  "PIZZA",
-    "vanilla":         "CONE",
-    "chocolate":       "CONE",
-    "strawberry":      "CONE",
-}
-
 # Item stage -> the station it should be taken to next.
 STAGE_DESTINATION = {
     "raw_patty":       "1",   # cook
@@ -207,13 +149,6 @@ for state in COMPLETE_STATES.keys():
 for state in ICE_CREAM_FLAVORS:
     STAGE_DESTINATION[state] = "4"
 
-# Item stage -> colour of its destination station (used to tint item rings).
-STAGE_COLORS = {
-    stage: STATION_COLORS[dest] for stage, dest in STAGE_DESTINATION.items()
-}
-
-STAGE_COLORS["cooked_fries"] = "green_yellow"
-
 # --- Spatial table view -----------------------------------------------------
 # Real-world table size (cm). The on-screen table is locked to this aspect ratio.
 TABLE_CM = (117, 62)
@@ -224,8 +159,8 @@ TABLE_REGION = (7, 110, 604, 322)
 # --- Delivery board ---------------------------------------------------------
 # The board is 2.5ft x 1ft stood on its long edge, split into five equal
 # sections stacked top to bottom, two blocks resting side by side in each.
-# FINAL_STATION_DEF's rect is a crop in the DELIVERY camera's frame, so it says
-# nothing about where the board is or how big; these do.
+# config_cameras.DELIVERY_REGION is a crop in the delivery camera's picture, so
+# it says nothing about where the board is or how big; these do.
 FINAL_STATION_CM = (30.5, 76.2)
 FINAL_STATION_SECTIONS = ("BURGER", "PIZZA", "CHEESE", "CONE", "FRIES")
 
@@ -239,7 +174,7 @@ FINAL_STATION_GAP_CM = _PLATING_W / _PX_PER_CM[0]
 # The board in TABLE space, derived from its real size: off the table's left
 # edge, alongside the Cooking station, as it sits in the real game. Simulators
 # place and test against this; the live game reads the delivery camera and uses
-# FINAL_STATION_DEF's crop instead.
+# config_cameras.DELIVERY_REGION instead.
 _BOARD_W = FINAL_STATION_CM[0] * _PX_PER_CM[0]
 _BOARD_H = FINAL_STATION_CM[1] * _PX_PER_CM[1]
 FINAL_STATION_TABLE_RECT = (
@@ -248,72 +183,6 @@ FINAL_STATION_TABLE_RECT = (
     _BOARD_W,
     _BOARD_H,
 )
-
-# Item image per (type, stage): the picture changes as an item progresses.
-ASSET_MAP = {
-    "BURGER": {
-        "raw_patty":        "raw_patty.png",
-        "cooked_patty":     "cooked_patty.png",
-        "cheese_patty":     "cheese_patty.png",
-        "assembled_burger": "assembled_burger.png",
-        "complete_burger":  "finished_burger.png",
-        "burnt_patty":      "burnt_patty.png"
-    },
-    "FRIES": {
-        "raw_potato":       "potato.png",
-        "sliced_fries":     "raw_fries.png",
-        "cooked_fries":     "cooked_fries.png",
-        "complete_fries":   "finished_fries.png",
-        "burnt_fries":      "burnt_fries.png",
-        "cheese_fries":     "cheese_fries.png",
-        "complete_cheese_fries":    "Finished_cheese_fries.png",
-    },
-    "CHEESE": {
-        "cheese_block":     "cheese_block.png",
-        "sliced_cheese":    "sliced_cheese.png",
-        "cheese_patty":     "cheese_patty.png",
-        "assembled_burger": "assembled_burger.png",
-        "complete_burger":  "finished_burger.png",
-        "burnt_patty":      "burnt_patty.png",
-        "cheese_fries":     "cheese_fries.png",
-        "complete_cheese_fries":    "Finished_cheese_fries.png",
-        "raw_pizza":        "raw_cheese_pizza.png",
-        "cooked_pizza":     "cooked_pizza.png",
-        "complete_pizza":   "sliced_pizza.png",
-        "burnt_pizza":      "lord_crandy_bw.png" #PLACEHOLDER
-    },
-    "CONE": {
-        "cone":             "cone.png",
-        "vanilla":          "vanilla.png",
-        "chocolate":        "chocolate.png",
-        "strawberry":       "strawberry.png",
-        "vanilla_melted":   "vanilla_melted.png",
-        "chocolate_melted": "chocolate_melted.png",
-        "strawberry_melted":"strawberry_melted.png",
-    },
-    "PIZZA": {
-        "dough":            "dough.png",
-        "sauced_dough":     "sauced_pizza.png",
-        "raw_pizza":        "raw_cheese_pizza.png",
-        "cooked_pizza":     "cooked_pizza.png",
-        "complete_pizza":   "sliced_pizza.png",
-        "burnt_pizza":      "lord_crandy_bw.png" #PLACEHOLDER
-    },
-    "THE GHOST": {
-        "inert":            "lord_crandy_bw.png"
-    },
-    "PLAYER": {
-    }
-}
-
-SOUND_EFFECTS = {
-    # title of sound effect : ["filename of default sound effect", "filename of optional alternate joke sound effect"]
-    "increment_points"  : ["inc_points.mp3", "miku-miku-beam-made-with-Voicemod.mp3"],
-    "order_created"     : ["inc_points.mp3"],
-    "item_progressed"   : ["inc_points.mp3"],
-    "item_burnt"        : ["inc_points.mp3"],
-}
-
 
 
 # hi my name is bryson and i like to eat food and barbecue and i like overcooked even though i dont really play it. but i love overcookedirl even moreeeeeeeee.

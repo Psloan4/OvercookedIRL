@@ -45,7 +45,7 @@ class Station:
 
         self.DEBUG = debug
 
-        # Key into PLAYER_ZONES/PLAYER_CAMS, or None if this station never
+        # Key into config_cameras.PLAYER_ZONES/PLAYER_CAMS, or None if this station never
         # requires a player to be standing beside it.
         self.player_zone = player_zone
         self.player_last_seen = 0

@@ -16,7 +16,7 @@ don't move, rename or reformat files beyond what the task needs.
 - The simulator is two programs: `python -m bridge.server` and the Godot 4.7
   project in `Simulation/FetchOvercooked`.
 - Settings for one computer, such as the camera address, go in
-  `GameFramework/local_settings.py`, which git ignores. Not in `config.py`.
+  `GameFramework/local_settings.py`, which git ignores. Not in `config_cameras.py`.
 - `main.py` needs the lab's cameras. Without them you can't test it by running
   it, so say so rather than claiming it works.
 - `Fetch/` is ROS code for Linux. It can't run on the Windows machines.
@@ -45,7 +45,7 @@ crashes, but says nothing about the real cameras or how the windows look.
 
 - **Python owns the rules, Godot owns the bodies and the clock.** Don't put
   recipe, scoring or order logic in GDScript. Godot gets its stations, colours
-  and art from `config.py` when it connects.
+  and art from `config.py` and `config_looks.py` when it connects.
 - **Rules code must not read the wall clock.** `Station` and `OrderHandler`
   take a `clock`. Use `self._now()`, never `time.time()`, or the simulator
   and replays break.
@@ -53,6 +53,8 @@ crashes, but says nothing about the real cameras or how the windows look.
   extra or reordered draw makes old logs replay differently.
 - **Stations are built in one place,** `build_stations()` in
   `rules/station.py`. The live game, the simulator and `sim/` all use it.
+- **A station is known by its id** (`"1"`, `"2a"`, `"2b"`, `"3"`, `"4"`), set in
+  `config.STATION_DEFS`. The logs and Godot messages call it `stype`.
 - **Some geometry is copied by hand** between `bridge/macro.py` and
   `bridge_map.gd` / `bridge_player.gd` (`PRESENCE_REACH`, for example). Change
   both sides together.
@@ -77,6 +79,9 @@ delete or rewrite them.
 - **Recipe, or bringing a dish back:** edit `config.py`, then
   `bridge/recipes.py`, then run `recipes_test`. Pizza is switched off in two
   places, `IDS` and `COMPLETE_STATES`.
+- **Camera addresses and zones** are in `config_cameras.py`, **colours, pictures
+  and sounds** in `config_looks.py`. Neither changes the rules, so keep them out
+  of `config.py`, which is hashed into every log.
 - **New bot:** follow the interface at the top of `bridge/bots.py`.
 - **New model provider:** subclass `ModelPlayer` in `bridge/llm/models.py`.
   The code that carries out tasks (`tasks.py`) must stay the same for every model and make no

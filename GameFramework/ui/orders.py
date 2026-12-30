@@ -4,7 +4,7 @@ from PySide6.QtWidgets import QWidget, QLabel, QVBoxLayout, QHBoxLayout, QSizePo
 from PySide6.QtCore import Qt
 
 from ui.item_icons import load_base_pixmap
-from config import COMPLETE_STATE_ITEM_TYPE
+from config_looks import COMPLETE_STATE_ITEM_TYPE
 
 
 class OrderTicket(QWidget):

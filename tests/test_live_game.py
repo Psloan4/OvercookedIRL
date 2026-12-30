@@ -95,8 +95,8 @@ def test_alternate_sounds_load():
 
 def test_local_settings(tmp_path):
     """local_settings.py overrides the camera address; without it, the lab's is used."""
-    show = "import config; print(config.CAMERA_HOST, config.PLAYER_CAMS['3'], config.FINAL_CAMERA_DEV)"
-    for name in ("config.py", "local_settings.example.py"):
+    show = "import config_cameras as c; print(c.CAMERA_HOST, c.PLAYER_CAMS['3'], c.FINAL_CAMERA_DEV)"
+    for name in ("config_cameras.py", "local_settings.example.py"):
         (tmp_path / name).write_bytes((GAMEFRAMEWORK / name).read_bytes())
 
     def settings():

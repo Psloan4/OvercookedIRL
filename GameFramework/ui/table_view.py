@@ -9,6 +9,7 @@ from PySide6.QtGui import QPainter, QColor, QBrush, QPen
 
 from ui.item_icons import TagIcon
 from config import TABLE_CM, TABLE_REGION, STATION_DEFS
+from config_looks import STATION_COLORS
 
 
 class StationZone(QWidget):
@@ -185,7 +186,7 @@ class TableView(QWidget):
         self._zones: dict[str, StationZone] = {}
         for d in STATION_DEFS:
             zone = StationZone(d["name"], self)
-            zone.set_zone_color(d.get("color"))
+            zone.set_zone_color(STATION_COLORS.get(d["id"]))
             zone.normalized_rect = (
                 (d["x"] - tx) / tw,
                 (d["y"] - ty) / th,

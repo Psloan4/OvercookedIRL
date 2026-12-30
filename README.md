@@ -73,7 +73,7 @@ stations work without a player standing there, which helps when testing, and
 
 | Folder | What it is |
 |---|---|
-| `GameFramework/` | The live game (`main.py`) and all its settings (`config.py`) |
+| `GameFramework/` | The live game (`main.py`) and all its settings (`config.py`, `config_cameras.py`, `config_looks.py`) |
 | `GameFramework/rules/` | What items, stations and orders do. The simulator uses these too |
 | `GameFramework/ui/` | The live game's windows and sounds |
 | `GameFramework/vision/` | Camera feeds and tag detection |
@@ -88,7 +88,9 @@ stations work without a player standing there, which helps when testing, and
 ## Where to start reading
 
 1. [config.py](GameFramework/config.py): stations, recipes, orders and timings.
-   Most changes to the game start here.
+   Most changes to the game start here. Cameras are in
+   [config_cameras.py](GameFramework/config_cameras.py); colours, pictures and
+   sounds are in [config_looks.py](GameFramework/config_looks.py).
 2. [station.py](GameFramework/rules/station.py) and
    [item.py](GameFramework/rules/item.py): how an item turns into the next thing.
 3. [order.py](GameFramework/rules/order.py) and

@@ -6,7 +6,7 @@ from PySide6.QtWidgets import QWidget, QLabel, QVBoxLayout, QProgressBar
 from PySide6.QtCore import Qt, QVariantAnimation, QEasingCurve
 from PySide6.QtGui import QPainter, QPixmap, QColor, QFont, QBrush, QPen
 
-from config import ASSET_MAP
+from config_looks import ASSET_MAP
 
 _ASSETS_DIR = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets")

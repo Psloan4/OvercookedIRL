@@ -43,14 +43,14 @@ from bridge import logger, macro
 from bridge.executor import ops as executor_ops
 from bridge.engine import FOOD_TAGS
 from config import (COMBINATIONS, COMPLETE_STATES, GAME_SECONDS,
-                    ICE_CREAM_FLAVORS, PLAYER_ZONES, RECIPIES, STATION_DEFS,
+                    ICE_CREAM_FLAVORS, RECIPIES, STATION_DEFS,
                     TABLE_REGION)
 
 _tx, _ty, _tw, _th = TABLE_REGION
 CENTRE = (_tx + _tw / 2.0, _ty + _th / 2.0)
 SCALE = 300.0
 
-ZONES = tuple(PLAYER_ZONES)                       # gated stations, by zone key
+ZONES = tuple(d["id"] for d in STATION_DEFS if d.get("player_zone"))    # gated stations, by zone key
 STYPES = tuple(d["id"] for d in STATION_DEFS)
 ORDER_TYPES = tuple(COMPLETE_STATES)
 MAX_ORDERS = 5
