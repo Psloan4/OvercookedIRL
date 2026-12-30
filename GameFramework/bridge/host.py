@@ -4,7 +4,7 @@
     python -m bridge.host --games 3          # three games, ports 8777-8779
     python -m bridge.host --watch            # also show each simulation
 
-Each game is its own process (bridge.netgame) with its own Godot simulation,
+Each game is its own process (bridge.net.netgame) with its own Godot simulation,
 so one game crashing never stops the others. Anything else on the command
 line goes to every game, e.g. --note "pilot day 1" or --p2-bot bridge.bots:Planner.
 
@@ -19,8 +19,8 @@ import subprocess
 import sys
 import time
 
-from bridge import godot
-from bridge.netgame import DEFAULT_PORT
+from bridge.net import godot
+from bridge.net.netgame import DEFAULT_PORT
 
 
 def lan_addresses() -> list[str]:
@@ -47,7 +47,7 @@ def main():
     games = []
     for i in range(a.games):
         name, port = f"game{i + 1}", a.port + i
-        cmd = [sys.executable, "-m", "bridge.netgame", "--port", str(port),
+        cmd = [sys.executable, "-m", "bridge.net.netgame", "--port", str(port),
                "--game", name, "--sim", "window" if a.watch else "headless",
                "--godot", exe, "--with-parent", *rest]
         # The pipe is never written: each game stops when it closes, which is

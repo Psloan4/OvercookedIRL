@@ -3,9 +3,8 @@
 Godot owns the bodies. Python owns the rules. They talk newline-delimited JSON
 over TCP (default `127.0.0.1:8777`).
 
-The point: the simulator runs the *same* `station.py` / `item.py` / `order.py` /
-`delivery.py` / `final_station.py` the live game runs, so it can't disagree with
-the real game about what an item becomes. Editing `config.py` changes both.
+The point: the simulator runs the *same* `rules/` the live game runs, so it
+can't disagree with the real game about what an item becomes. Editing `config.py` changes both.
 
 ## Run
 
@@ -42,7 +41,7 @@ player window of a networked game.
 
 The steps live in `recipes.py`, not in Godot. Only orders the game can
 currently ask for (a weight above 0 in `config.COMPLETE_STATES`) are shown.
-`python -m bridge.recipes_test` follows every recipe through the real rules
+`python -m bridge.tests.recipes_test` follows every recipe through the real rules
 and fails if one is wrong, slower than it says, or missing for an open order,
 so update `recipes.py` when a dish changes or comes back.
 
@@ -117,7 +116,7 @@ A policy with `level = "macro"` picks actions instead of throttle/turn: it
 returns `{"action": "PICK:3"}` (or `{}` to let the running one go on), reads
 its executor's progress in `obs["macro"]`, and the server's executor does the
 driving, exactly as for a clicking player. `Planner` is the baseline: it takes
-`actions.py`'s top-ranked move and runs it as PICK -> GOTO -> PLACE.
+`rules/actions.py`'s top-ranked move and runs it as PICK -> GOTO -> PLACE.
 
     python -m bridge.server --players 1 --p1-bot bridge.bots:Planner
 
@@ -158,13 +157,13 @@ what its partner holds and, if the partner clicks (`--p1-control actions`, or
 a networked game), what they have queued. With keys it can only see where they
 are. It answers with up to four tasks ("move #2 to Slicing"), and is asked
 again when the list runs low or something changes. Code turns tasks into PICK
-/ GOTO / PLACE with a few fixed rules, the same for every model; `llm.py`
-lists them. If requests fail the body stands still, and the console says why.
+/ GOTO / PLACE with a few fixed rules, the same for every model;
+`llm/__init__.py` lists them. If requests fail the body stands still, and the console says why.
 
 The log's header names the model, its effort and a hash of the fixed prompt.
 Each answer is on the tick it arrived, in `obs["thinking"]`: why it was asked,
 the text sent, the answer, seconds taken, tokens, and `idle`, the seconds the
-body had nothing to do meanwhile. `python -m bridge.llm_test` tests all of it
+body had nothing to do meanwhile. `python -m bridge.tests.llm_test` tests all of it
 without a key.
 
 To add another provider, subclass `llm.ModelPlayer` and write `connect()` and
@@ -248,33 +247,57 @@ inside `act()`, the same function the dataset used.
 
 ## Test without Godot
 
-    python -m bridge.selftest             # rules through the observation interface
-    python -m bridge.fake_godot --spawn   # same, over a real socket
-    python -m bridge.executor_test        # click-to-act: executor + Planner on a stand-in body
-    python -m bridge.netgame_test         # networked game: seats, ready-up, clicks, views
-    python -m bridge.recipes_test         # every recipe on the Instructions screen, through the rules
+    python -m bridge.tests.selftest             # rules through the observation interface
+    python -m bridge.tests.fake_godot --spawn   # same, over a real socket
+    python -m bridge.tests.executor_test        # click-to-act: executor + Planner on a stand-in body
+    python -m bridge.tests.netgame_test         # networked game: seats, ready-up, clicks, views
+    python -m bridge.tests.recipes_test         # every recipe on the Instructions screen, through the rules
 
 ## Files
 
+Everything you run to play or to use the logs sits directly in `bridge/`.
+
 | | |
 |---|---|
-| `engine.py` | rules driven by observations instead of cameras; `build_stations()` + `client_config()` |
-| `protocol.py` | wire format, `LineReader` framing |
 | `server.py` | TCP loop for one Godot window on this computer |
-| `game.py` | one game: rules, bot policies, click-to-act executors, logging (used by `server.py` and `netgame.py`) |
-| `host.py`, `netgame.py`, `join.py` | games played from several computers; see [NETWORK.md](NETWORK.md) |
-| `godot.py` | finds Godot and the Godot project, for the scripts that start it; imports the project once if Godot hasn't seen a script yet |
+| `host.py`, `join.py` | games played from several computers; see [NETWORK.md](NETWORK.md) |
+| `game.py` | one game: rules, bot policies, click-to-act executors, logging (used by `server.py` and `net/netgame.py`) |
+| `engine.py` | rules driven by observations instead of cameras; `client_config()` |
 | `recipes.py` | the Instructions screen's recipes and tips, sent in the handshake |
-| `recipes_test.py` | follows each of those recipes through the real rules |
-| `bots.py` | policy interface and example bots, including the macro `Planner` |
 | `macro.py` | click-to-act actions: vocabulary, `legal()`, station spots, panel labels |
 | `executor.py` | drives a body through one macro action (path around the table, steering, grab) |
-| `executor_test.py` | executor and `Planner` on a tank-drive stand-in, scored by the real engine |
-| `selftest.py` | scripted burger, no sockets |
-| `fake_godot.py` | stand-in client speaking the real protocol |
+| `bots.py` | policy interface and example bots, including the macro `Planner` |
 | `logger.py` | per-round gzipped JSONL game logs |
 | `replay.py` | re-runs a log through the engine and checks it matches |
 | `dataset.py` | logs -> per-player training examples (motor or macro labels); `featurize()` for bots |
+
+`llm/`, a language model as a cook:
+
+| | |
+|---|---|
+| `prompt.py` | what the model reads, and the form of its answer |
+| `tasks.py` | carries out its tasks and decides when to ask again; the same for every model |
+| `models.py` | the Claude and OpenAI players: keys, connecting, requests |
+| `__main__.py` | `python -m bridge.llm check` and `report` |
+
+`net/`, connections:
+
+| | |
+|---|---|
+| `protocol.py` | wire format, `LineReader` framing |
+| `netgame.py` | one networked game: seats, ready-up, passing clicks and views around |
+| `godot.py` | finds Godot and the Godot project, for the scripts that start it; imports the project once if Godot hasn't seen a script yet |
+
+`tests/`, run by `python -m pytest` from the repo's top folder:
+
+| | |
+|---|---|
+| `selftest.py` | scripted burger, no sockets |
+| `recipes_test.py` | follows each Instructions-screen recipe through the real rules |
+| `executor_test.py` | executor and `Planner` on a tank-drive stand-in, scored by the real engine |
+| `netgame_test.py` | a networked game with stand-ins, or real Godot with `--godot` |
+| `llm_test.py` | the language-model cook, against a stand-in API |
+| `fake_godot.py` | stand-in client speaking the real protocol |
 
 ## The interface
 
@@ -282,7 +305,7 @@ Everything the rules need, per tick:
 
 - `tags`: `[[tag_id, x, y], ...]` in `config.py`'s full-frame pixel coords
 - `players`: `{zone_key: bool}` — missing zones fail open, as the live game does
-- `now`: game seconds. **Godot owns the clock** (via `station.py`'s `clock=`
+- `now`: game seconds. **Godot owns the clock** (via `rules/station.py`'s `clock=`
   hook), so pausing Godot pauses the rules and faster-than-realtime works.
 
 ## What does not transfer from config.py
@@ -302,7 +325,7 @@ live game's UI lays it out. The bridge engine and Godot use the derived rect;
 the live game still uses the crop.
 
 Bodies are sized off the Cooking station (`BODY_FRACTION`, a third of its short
-side) and `WALK_MARGIN` sets the lane around the table. Both grow the arena past
+side) and `WALK_MARGIN` (`bridge_arena.gd`) sets the lane around the table. Both grow the arena past
 the window, so `bridge_map.gd` zooms the camera to fit and undoes that zoom on
 the HUD.
 
@@ -318,5 +341,5 @@ runtime, cached per path. A state with no entry in `ASSET_MAP` falls back to the
 colour-coded rect.
 
 Under each item is the live game's scan bar -- same colours as
-`QProgressBar#ScanBar` in `style.py`, and a burn drains it instead of filling
+`QProgressBar#ScanBar` in `ui/style.py`, and a burn drains it instead of filling
 it.

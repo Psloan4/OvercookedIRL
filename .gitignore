@@ -12,3 +12,6 @@ GameFramework/logs/
 # ROS (catkin) build output: rebuild with catkin_make from Fetch/
 Fetch/build/
 Fetch/devel/
+
+# Settings for one computer (copy of local_settings.example.py)
+GameFramework/local_settings.py

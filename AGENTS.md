@@ -15,26 +15,31 @@ don't move, rename or reformat files beyond what the task needs.
   (`from config import ...`), so other folders won't work.
 - The simulator is two programs: `python -m bridge.server` and the Godot 4.7
   project in `Simulation/FetchOvercooked`.
+- Settings for one computer, such as the camera address, go in
+  `GameFramework/local_settings.py`, which git ignores. Not in `config.py`.
 - `main.py` needs the lab's cameras. Without them you can't test it by running
   it, so say so rather than claiming it works.
 - `Fetch/` is ROS code for Linux. It can't run on the Windows machines.
 
 ## Tests
 
-From `GameFramework/`; no Godot, cameras or API keys needed. They are plain
-scripts, not pytest, and exit non-zero on failure. They can run in parallel.
+`python -m pytest` from the repo's top folder runs everything, with no Godot,
+cameras or API keys. GitHub runs it on every push. `tests/test_simulator.py`
+runs the scripts below, which you can also run one at a time from
+`GameFramework/`; list any new script there.
 
 | Command | Run it after changing |
 |---|---|
-| `python -m bridge.selftest` | any rules file |
-| `python -m bridge.recipes_test` | `config.py`, `station.py`, `item.py`, `bridge/recipes.py` |
-| `python -m bridge.executor_test` | `actions.py`, `bridge/macro.py`, `bridge/executor.py`, `bridge/bots.py` |
-| `python -m bridge.netgame_test` | `bridge/game.py`, `bridge/netgame.py`, `bridge/protocol.py` |
-| `python -m bridge.llm_test` | `bridge/llm.py` |
+| `python -m bridge.tests.selftest` | any rules file |
+| `python -m bridge.tests.recipes_test` | `config.py`, `rules/station.py`, `rules/item.py`, `bridge/recipes.py` |
+| `python -m bridge.tests.executor_test` | `rules/actions.py`, `bridge/macro.py`, `bridge/executor.py`, `bridge/bots.py` |
+| `python -m bridge.tests.netgame_test` | `bridge/game.py`, `bridge/net/` |
+| `python -m bridge.tests.llm_test` | `bridge/llm/` |
 | `python -m bridge.replay --latest` | anything meant to leave the rules unchanged (needs a log in `logs/`) |
 
-`python -m bridge.netgame_test --godot` also runs the real Godot simulation.
-There are no tests for the live game's windows or camera code.
+`python -m bridge.tests.netgame_test --godot` also runs the real Godot simulation.
+`tests/test_live_game.py` runs `main.py` on made-up camera frames. It catches
+crashes, but says nothing about the real cameras or how the windows look.
 
 ## Rules that keep the live game and simulator in step
 
@@ -46,8 +51,8 @@ There are no tests for the live game's windows or camera code.
   and replays break.
 - **Randomness in the rules uses the global `random`,** seeded per round. An
   extra or reordered draw makes old logs replay differently.
-- **Stations are built in three places:** `main.py`, `bridge/engine.py` and
-  `sim/world.py`. A new `Station` option has to be passed in all three.
+- **Stations are built in one place,** `build_stations()` in
+  `rules/station.py`. The live game, the simulator and `sim/` all use it.
 - **Some geometry is copied by hand** between `bridge/macro.py` and
   `bridge_map.gd` / `bridge_player.gd` (`PRESENCE_REACH`, for example). Change
   both sides together.
@@ -73,8 +78,8 @@ delete or rewrite them.
   `bridge/recipes.py`, then run `recipes_test`. Pizza is switched off in two
   places, `IDS` and `COMPLETE_STATES`.
 - **New bot:** follow the interface at the top of `bridge/bots.py`.
-- **New model provider:** subclass `ModelPlayer` in `bridge/llm.py`. The code
-  that carries out tasks must stay the same for every model and make no
+- **New model provider:** subclass `ModelPlayer` in `bridge/llm/models.py`.
+  The code that carries out tasks (`tasks.py`) must stay the same for every model and make no
   cooking decisions, so that scores compare the models.
 - **New Godot script with a `class_name`:** Godot has to scan the project
   before it can be found. Commit the `.gd.uid` file with it.
@@ -83,8 +88,6 @@ delete or rewrite them.
 
 - `os._exit(0)` in `main.py`'s `shutdown()` is deliberate. A normal exit hangs
   on the camera threads.
-- In `Simulation/FetchOvercooked/`, the current game is in `bridge/`. The
-  scenes and scripts at the top level are an older version.
 - `RECIPIES` is spelled that way throughout the code.
 
 ## Git

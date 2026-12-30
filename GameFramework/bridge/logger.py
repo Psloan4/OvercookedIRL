@@ -35,16 +35,17 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_DIR = os.path.join(ROOT, "logs")
 
 # Modules whose edits change the rules a log was recorded under.
-RULES_FILES = ("config.py", "station.py", "item.py", "order.py",
-               "delivery.py", "final_station.py", "actions.py",
-               os.path.join("bridge", "engine.py"))
+RULES_FILES = ("config.py", "rules/station.py", "rules/item.py", "rules/order.py",
+               "rules/delivery.py", "rules/final_station.py", "rules/actions.py",
+               "bridge/engine.py")
 
 
 def rules_hash() -> str:
     h = hashlib.sha256()
     for name in RULES_FILES:
         with open(os.path.join(ROOT, name), "rb") as f:
-            h.update(f.read())
+            # Git may check files out with either line ending; count them alike.
+            h.update(f.read().replace(b"\r\n", b"\n"))
     return h.hexdigest()[:16]
 
 

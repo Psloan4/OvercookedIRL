@@ -3,13 +3,21 @@
 # (PC-A) there are no cameras attached, so we read them over the network from
 # the MJPEG stream that multiplecamreader.py --stream serves.
 #
-# Set CAMERA_HOST to PC-B's LAN IP (it's printed when you start the stream).
-# To run locally on PC-B instead, set STATION_CAMERA_DEV = 0 / FINAL_CAMERA_DEV = 1.
-CAMERA_HOST = "10.55.11.161"   # <-- change to PC-B's IP
+# These depend on the computer you're on, so don't edit them here: copy
+# local_settings.example.py to local_settings.py (git ignores it) and set
+# them there. These are the lab's defaults.
+try:
+    import local_settings as _local
+except ModuleNotFoundError:
+    _local = None
+
+CAMERA_HOST = getattr(_local, "CAMERA_HOST", "10.55.11.161")
 CAMERA_PORT = 8080
 
-STATION_CAMERA_DEV = f"http://{CAMERA_HOST}:{CAMERA_PORT}/cam/0"
-FINAL_CAMERA_DEV = f"http://{CAMERA_HOST}:{CAMERA_PORT}/cam/1"
+STATION_CAMERA_DEV = getattr(_local, "STATION_CAMERA_DEV",
+                             f"http://{CAMERA_HOST}:{CAMERA_PORT}/cam/0")
+FINAL_CAMERA_DEV = getattr(_local, "FINAL_CAMERA_DEV",
+                           f"http://{CAMERA_HOST}:{CAMERA_PORT}/cam/1")
 GAME_SECONDS = 150 # in seconds
 TICK_MS = 16  # ~60 FPS UI update
 
@@ -140,15 +148,7 @@ BASE_STATES = [
     "dough",
 ]
 
-# Combining station will turn both tags in the set to these future states
-# COMBINATIONS = {
-#     frozenset({"cooked_patty","sliced_cheese"}): [["cheese_patty"],["assembled_burger"],["complete_burger"],["burnt_patty"]],
-#     frozenset({"cooked_patty", "sliced_bun"}): [["assembled_burger"],["complete_burger"]],
-#     frozenset({"cooked_fries","sliced_cheese"}): [["cheese_fries"],["complete_cheese_fries"]],
-#     frozenset({"sauced_dough", "sliced_cheese"}): [["raw_pizza"], ["cooked_pizza"], ["complete_pizza"]],
-    
-# }
-
+# What the Assembling station makes.
 COMBINATIONS = [
     dict(base="cooked_patty", add_on="sliced_cheese", states=[["cheese_patty"],["assembled_burger"],["complete_burger"],["burnt_patty"]]),
     dict(base="cooked_fries", add_on="sliced_cheese", states=[["cheese_fries"],["complete_cheese_fries"]]),
@@ -178,7 +178,6 @@ COMPLETE_STATE_ITEM_TYPE = {
     "vanilla":         "CONE",
     "chocolate":       "CONE",
     "strawberry":      "CONE",
-    "complete_pizza":  "PIZZA",
 }
 
 # Item stage -> the station it should be taken to next.

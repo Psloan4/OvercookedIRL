@@ -4,7 +4,7 @@ Godot connects, streams observations, and gets item states back. The rules
 run here, in the same modules the live game uses, so the simulator can never
 disagree with the real game about what an item becomes.
 
-For players on different computers, see bridge.netgame and bridge.host.
+For players on different computers, see bridge.net.netgame and bridge.host.
 
 Run: python -m bridge.server [--port 8777] [--debug]
      python -m bridge.server --p1 alice --p2 bob --note "first session"
@@ -20,7 +20,7 @@ import argparse
 import socket
 
 from bridge.game import Game, add_common_args, make_logger, roster
-from bridge.protocol import HOST, PORT, LineReader, encode
+from bridge.net.protocol import HOST, PORT, LineReader, encode
 
 
 def handle(conn, addr, game):
@@ -46,7 +46,7 @@ def handle(conn, addr, game):
                 elif kind == "error":
                     print(f"[bridge] {msg.get('message')}")
                 elif kind == "round":
-                    pass        # a round ended; only bridge.netgame cares
+                    pass        # a round ended; only bridge.net.netgame cares
                 else:
                     conn.sendall(encode({"type": "error",
                                          "message": f"unknown type {kind!r}"}))

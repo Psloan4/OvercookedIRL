@@ -7,7 +7,7 @@ extends Node2D
 ## pool all come from config.py, so editing config.py moves the Godot world.
 ##
 ## Godot world units == config.py's full-frame pixel coords (identity), so a
-## station rect is used verbatim. Change WORLD_SCALE to rescale.
+## station rect is used verbatim. Change WORLD_SCALE in bridge_arena.gd to rescale.
 ##
 ## The same scene runs three ways (GameFramework/bridge/NETWORK.md):
 ##   local       the whole game in this window, against bridge.server
@@ -17,14 +17,6 @@ extends Node2D
 ##   -- --join   a player's window in a networked game: draws what the sim
 ##               reports, shows this player's click panel and sends the clicks.
 ##               Also --host=IP --port=N, and optionally --name=ID.
-
-const WORLD_SCALE := 1.0
-const ORIGIN := Vector2(130, 30)
-
-# Walking room around the table, and the wall thickness that pens it in.
-const WALK_MARGIN := 180.0
-const WALL := 14.0
-const WALL_COLOR := Color(0.16, 0.18, 0.22)
 
 # Body size: a third of the Cooking station's short side, then tripled in area.
 const BODY_FRACTION := 1.0 / 3.0
@@ -38,14 +30,14 @@ const FALLBACK_RADIUS := 16.0
 # frame, not table space.
 const PRESENCE_REACH := 70.0
 
-# Board section names sit outside its left edge, this wide.
-const SECTION_LABEL_W := 80.0
-# Hover highlight: cyan, the same as an item's halo, and no station's colour.
-const HIGHLIGHT := Color("#22d3ee")
-
 # Title bar and borders aren't part of the client size, so leave room for
 # them when sizing the window to the arena.
 const WINDOW_CHROME := 80.0
+
+# Loaded by path rather than class_name, so a copy of the project that Godot
+# hasn't scanned since these files were added still runs.
+const Arena := preload("res://bridge/bridge_arena.gd")
+const Pointer := preload("res://bridge/bridge_pointer.gd")
 
 enum Round { IDLE, RUNNING, ENDED }
 enum Mode { LOCAL, SIM, VIEW }
@@ -55,6 +47,8 @@ const SEAT_COLOR := {"p1": "blue", "p2": "orange"}
 @export var client: BridgeClient
 
 var _items_root: Node2D
+var _arena: Arena                        # the table, stations, board and walls
+var _pointer: Pointer                    # what the mouse is over
 var _players: Array[BridgePlayer] = []
 var _gated: Dictionary = {}              # zone key -> Rect2 (world coords)
 var _stage_colors: Dictionary = {}
@@ -87,17 +81,10 @@ var _banner: Label
 # ride on the next observe.
 var _panel: BridgeActionsPanel = null
 var _choices: Dictionary = {}
-# stype -> outline Panel over that station, lit while its GO TO is hovered.
-var _station_hl: Dictionary = {}
-# stype -> Rect2 in world space, for clicks on the map.
-var _station_rects: Dictionary = {}
 # The queued plan as numbers on the map (bridge_markers.gd), and what the
 # pointer is over there: "item:2", "station:2a" or "".
 var _markers: BridgeMarkers = null
 var _map_target := ""
-# The last notice shown, so each one flashes its item once.
-var _notice_at := -1.0
-
 
 func _ready() -> void:
 	if client == null:
@@ -111,6 +98,8 @@ func _ready() -> void:
 
 	_items_root = Node2D.new()
 	_items_root.name = "Items"
+	_arena = Arena.new(self)
+	_pointer = Pointer.new(_items_root, _arena, _players)
 
 	_hud = BridgeHud.new()
 
@@ -118,10 +107,6 @@ func _ready() -> void:
 	_banner.add_theme_font_size_override("font_size", 26)
 	_banner.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_banner.visible = false
-
-
-func _to_world(x: float, y: float) -> Vector2:
-	return ORIGIN + Vector2(x, y) * WORLD_SCALE
 
 
 # --sim / --join on the command line; neither is the local game. The hello is
@@ -158,26 +143,26 @@ func _on_config(config: Dictionary) -> void:
 	_game_seconds = float(config.get("game_seconds", 150.0))
 
 	var t: Array = config.get("table_region", [7, 110, 604, 322])
-	var table := Rect2(_to_world(float(t[0]), float(t[1])),
-		Vector2(float(t[2]), float(t[3])) * WORLD_SCALE)
+	var table := Rect2(Arena.to_world(float(t[0]), float(t[1])),
+		Vector2(float(t[2]), float(t[3])) * Arena.WORLD_SCALE)
 
-	_add_table(table)
+	_arena.add_table(table)
 	var body_radius := FALLBACK_RADIUS
 	for s in config.get("stations", []):
-		_add_region(s["x"], s["y"], s["w"], s["h"], s["color"],
+		_arena.add_region(s["x"], s["y"], s["w"], s["h"], s["color"],
 			"%s %s" % [s["stype"], s["name"]], str(s["stype"]))
 		var zone = s.get("player_zone")
 		if zone != null:
-			_gated[zone] = Rect2(_to_world(s["x"], s["y"]),
-				Vector2(s["w"], s["h"]) * WORLD_SCALE)
+			_gated[zone] = Rect2(Arena.to_world(s["x"], s["y"]),
+				Vector2(s["w"], s["h"]) * Arena.WORLD_SCALE)
 		if str(s["name"]) == "Cooking":
 			var short_side: float = min(float(s["w"]), float(s["h"]))
-			var third: float = short_side * WORLD_SCALE * BODY_FRACTION
+			var third: float = short_side * Arena.WORLD_SCALE * BODY_FRACTION
 			body_radius = third * 0.5 * sqrt(BODY_AREA_SCALE)
 	# Same formula, computed by the server so its executor plans for exactly
 	# this body. An older server doesn't send it.
 	if config.has("body_radius"):
-		body_radius = float(config["body_radius"]) * WORLD_SCALE
+		body_radius = float(config["body_radius"]) * Arena.WORLD_SCALE
 
 	# The delivery board is a real object, so config.py hands it over already
 	# sized and placed in table space -- not the camera crop the live game uses.
@@ -185,15 +170,15 @@ func _on_config(config: Dictionary) -> void:
 	var board := Rect2()
 	var sections: Array = []
 	if not f.is_empty():
-		board = Rect2(_to_world(f["x"], f["y"]),
-			Vector2(f["w"], f["h"]) * WORLD_SCALE)
+		board = Rect2(Arena.to_world(f["x"], f["y"]),
+			Vector2(f["w"], f["h"]) * Arena.WORLD_SCALE)
 		sections = f.get("sections", [])
-		_add_board(board, str(f["color"]), sections)
+		_arena.add_board(board, str(f["color"]), sections)
 
-	var play := table.grow(WALK_MARGIN)
+	var play := table.grow(Arena.WALK_MARGIN)
 	if board.size.x > 0.0:
-		play = play.merge(board.grow(WALK_MARGIN))
-	_add_walls(play)
+		play = play.merge(board.grow(Arena.WALK_MARGIN))
+	_arena.add_walls(play)
 
 	# Blocks rest in their type's section on the board, two side by side per
 	# section, and return there when delivered or binned.
@@ -236,12 +221,12 @@ func _on_config(config: Dictionary) -> void:
 	if "p1" in who:
 		_players.append(_spawn_player("p1",
 			Vector2(table.position.x + table.size.x * 0.25,
-				table.position.y - WALK_MARGIN * 0.5),
+				table.position.y - Arena.WALK_MARGIN * 0.5),
 			Color(0.2, 0.6, 1.0), body_radius))
 	if "p2" in who:
 		_players.append(_spawn_player("p2",
 			Vector2(table.position.x + table.size.x * 0.75,
-				table.end.y + WALK_MARGIN * 0.5),
+				table.end.y + Arena.WALK_MARGIN * 0.5),
 			Color(1.0, 0.45, 0.2), body_radius))
 	var bots: Array = config.get("bots", [])
 	for p in _players:
@@ -267,7 +252,7 @@ func _on_config(config: Dictionary) -> void:
 			_panel = BridgeActionsPanel.new()
 			_panel.player = str(body_name)
 			_panel.chosen.connect(_on_chosen)
-			_panel.hovered.connect(_on_hovered)
+			_panel.hovered.connect(_pointer.highlight)
 			add_child(_panel)
 			# Over items and bodies, so the numbers are never hidden.
 			_markers = BridgeMarkers.new()
@@ -294,7 +279,7 @@ func _fit_window() -> void:
 	_sized = true
 	if DisplayServer.get_name() == "headless":
 		return
-	var frame := _play.grow(WALL)
+	var frame := _play.grow(Arena.WALL)
 	# The project stretches by canvas_items, so the base viewport -- not the
 	# window -- is what the arena is laid out against. Match it to the arena
 	# and there is nothing left over to letterbox.
@@ -312,7 +297,7 @@ func _fit_window() -> void:
 func _fit_view() -> void:
 	if _play.size.x <= 0.0:
 		return
-	var frame := _play.grow(WALL)
+	var frame := _play.grow(Arena.WALL)
 	var view := get_viewport_rect().size
 	var room := view - Vector2(_panel_width(), BridgeHud.HEIGHT)
 	if room.x <= 0.0 or room.y <= 0.0:
@@ -343,54 +328,6 @@ func _fit_view() -> void:
 	_banner.scale = Vector2.ONE / fit
 
 
-func _add_table(rect: Rect2) -> void:
-	var body := StaticBody2D.new()
-	body.name = "Table"
-	body.position = rect.get_center()
-	add_child(body)
-
-	var shape := CollisionShape2D.new()
-	var box := RectangleShape2D.new()
-	box.size = rect.size
-	shape.shape = box
-	body.add_child(shape)
-
-	var surface := ColorRect.new()
-	surface.size = rect.size
-	surface.position = -rect.size * 0.5
-	surface.color = Color(0.05, 0.07, 0.10)
-	surface.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	body.add_child(surface)
-
-
-func _add_walls(play: Rect2) -> void:
-	var body := StaticBody2D.new()
-	body.name = "Walls"
-	add_child(body)
-	var spans: Array[Rect2] = [
-		Rect2(play.position.x - WALL, play.position.y - WALL,
-			play.size.x + WALL * 2.0, WALL),
-		Rect2(play.position.x - WALL, play.end.y,
-			play.size.x + WALL * 2.0, WALL),
-		Rect2(play.position.x - WALL, play.position.y, WALL, play.size.y),
-		Rect2(play.end.x, play.position.y, WALL, play.size.y),
-	]
-	for r in spans:
-		var shape := CollisionShape2D.new()
-		var box := RectangleShape2D.new()
-		box.size = r.size
-		shape.shape = box
-		shape.position = r.get_center()
-		body.add_child(shape)
-
-		var face := ColorRect.new()
-		face.position = r.position
-		face.size = r.size
-		face.color = WALL_COLOR
-		face.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		body.add_child(face)
-
-
 func _spawn_player(prefix: String, at: Vector2, tint: Color,
 		body_radius: float) -> BridgePlayer:
 	var p := BridgePlayer.new()
@@ -399,122 +336,6 @@ func _spawn_player(prefix: String, at: Vector2, tint: Color,
 	_home[p] = at
 	return p
 
-
-func _add_region(x: float, y: float, w: float, h: float,
-		color_hex: String, label_text: String, stype: String = "") -> void:
-	var holder := Node2D.new()
-	holder.position = _to_world(x, y)
-	add_child(holder)
-
-	var rect := ColorRect.new()
-	rect.size = Vector2(w, h) * WORLD_SCALE
-	var c := Color(color_hex)
-	c.a = 0.30
-	rect.color = c
-	rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	holder.add_child(rect)
-
-	var label := Label.new()
-	label.position = Vector2(6, 4)
-	label.text = label_text
-	label.add_theme_font_size_override("font_size", 13)
-	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	holder.add_child(label)
-
-	if not stype.is_empty():
-		_station_hl[stype] = _add_highlight(holder, rect.size)
-		_station_rects[stype] = Rect2(holder.position, rect.size)
-
-
-func _add_board(rect: Rect2, color_hex: String, sections: Array) -> void:
-	var holder := Node2D.new()
-	holder.position = rect.position
-	add_child(holder)
-
-	var base := ColorRect.new()
-	base.size = rect.size
-	var c := Color(color_hex)
-	c.a = 0.30
-	base.color = c
-	base.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	holder.add_child(base)
-
-	# The board is narrow and tall, so the title sits above it.
-	var title := Label.new()
-	title.position = Vector2(0, -24)
-	title.text = "4 Delivery"
-	title.add_theme_font_size_override("font_size", 13)
-	title.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	holder.add_child(title)
-	_station_hl["4"] = _add_highlight(holder, rect.size)
-	_station_rects["4"] = rect
-
-	var n := sections.size()
-	if n == 0:
-		return
-	var sec_h := rect.size.y / float(n)
-	for i in n:
-		if i > 0:
-			var divider := ColorRect.new()
-			divider.size = Vector2(rect.size.x, 2.0)
-			divider.position = Vector2(0.0, sec_h * float(i) - 1.0)
-			divider.color = Color(1.0, 1.0, 1.0, 0.35)
-			divider.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			holder.add_child(divider)
-		# Outside the board's left edge, level with its section: inside, the
-		# names sat on top of the resting blocks.
-		var section_name := Label.new()
-		section_name.text = str(sections[i])
-		section_name.size = Vector2(SECTION_LABEL_W, 0.0)
-		section_name.position = Vector2(-SECTION_LABEL_W - 8.0,
-			sec_h * (float(i) + 0.5) - 9.0)
-		section_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		section_name.add_theme_font_size_override("font_size", 13)
-		section_name.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		holder.add_child(section_name)
-
-
-# An outline over a station, shown while its GO TO button is hovered.
-func _add_highlight(holder: Node2D, size: Vector2) -> Panel:
-	var hl := Panel.new()
-	hl.size = size
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(HIGHLIGHT, 0.12)
-	sb.border_color = HIGHLIGHT
-	sb.set_border_width_all(5)
-	hl.add_theme_stylebox_override("panel", sb)
-	hl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hl.visible = false
-	holder.add_child(hl)
-	return hl
-
-
-# The panel's pointer is over a button: light up what it refers to -- the
-# item for PICK UP, the station for GO TO, the held item for PLACE.
-func _on_hovered(player: String, action_id: String) -> void:
-	for hl in _station_hl.values():
-		(hl as Panel).visible = false
-	for child in _items_root.get_children():
-		var it := child as BridgeItem
-		if it != null:
-			it.set_highlight(false)
-	var verb := action_id.get_slice(":", 0)
-	var arg := action_id.get_slice(":", 1)
-	var tag := -1
-	if verb == "GOTO" and _station_hl.has(arg):
-		(_station_hl[arg] as Panel).visible = true
-	elif verb == "PICK":
-		tag = int(arg)
-	elif verb == "PLACE":
-		for p in _players:
-			if p.player_name == player and p.carrying != null:
-				tag = p.carrying.tag
-	if tag < 0:
-		return
-	for child in _items_root.get_children():
-		var it := child as BridgeItem
-		if it != null and it.tag == tag:
-			it.set_highlight(true)
 
 # ---------------- round lifecycle ----------------
 
@@ -572,31 +393,7 @@ func _set_players_active(on: bool) -> void:
 		p.active = on
 
 
-# ---------------- tick ----------------
-
 # ---------------- clicks on the map ----------------
-
-# What is under a point in world space: a loose item first (items sit on the
-# stations), then a station or the board. Items being carried are skipped,
-# so a click over your own held item lands on the station beneath it.
-func _target_at(world: Vector2) -> String:
-	var best: BridgeItem = null
-	var best_d := BridgeItem.SIZE.x * 0.6
-	for child in _items_root.get_children():
-		var it := child as BridgeItem
-		if it == null or it.held_by != null:
-			continue
-		var d := it.global_position.distance_to(world)
-		if d < best_d:
-			best_d = d
-			best = it
-	if best != null:
-		return "item:%d" % best.tag
-	for stype in _station_rects:
-		if (_station_rects[stype] as Rect2).has_point(world):
-			return "station:%s" % stype
-	return ""
-
 
 # A pointer event's position (viewport pixels) in world space, through the
 # camera's zoom and offset.
@@ -605,7 +402,8 @@ func _screen_to_world(screen: Vector2) -> Vector2:
 
 
 func _over_panel(screen: Vector2) -> bool:
-	return screen.x >= get_viewport_rect().size.x - _panel_width() 		or screen.y <= BridgeHud.HEIGHT
+	return screen.x >= get_viewport_rect().size.x - _panel_width() \
+		or screen.y <= BridgeHud.HEIGHT
 
 
 # Hover: every pointer move, even over the panel (_input sees it before the
@@ -616,7 +414,7 @@ func _input(event: InputEvent) -> void:
 	var t := ""
 	var at: Vector2 = (event as InputEventMouseMotion).position
 	if _round == Round.RUNNING and not _over_panel(at):
-		t = _target_at(_screen_to_world(at))
+		t = _pointer.target_at(_screen_to_world(at))
 	if t == _map_target:
 		return
 	_map_target = t
@@ -625,7 +423,7 @@ func _input(event: InputEvent) -> void:
 		id = "PICK:" + t.get_slice(":", 1)
 	elif t.begins_with("station:"):
 		id = "GOTO:" + t.get_slice(":", 1)
-	_on_hovered(_panel.player, id)
+	_pointer.highlight(_panel.player, id)
 	_panel.mark(id)
 
 
@@ -639,7 +437,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if _over_panel(mb.position):
 		return
-	var t := _target_at(_screen_to_world(mb.position))
+	var t := _pointer.target_at(_screen_to_world(mb.position))
 	if t.is_empty():
 		return
 	_on_chosen(_panel.player, {"op": "now" if mb.shift_pressed else "add",
@@ -647,24 +445,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	get_viewport().set_input_as_handled()
 
 
-# A click that did nothing: the panel says why; an item that was clicked
-# blinks red, once per notice.
-func _show_notice(notice: Dictionary) -> void:
-	if notice.is_empty():
-		return
-	var at := float(notice.get("at", -1.0))
-	if at == _notice_at:
-		return
-	_notice_at = at
-	var target := str(notice.get("target", ""))
-	if not target.begins_with("item:"):
-		return
-	var tag := int(target.get_slice(":", 1))
-	for child in _items_root.get_children():
-		var it := child as BridgeItem
-		if it != null and it.tag == tag:
-			it.flash()
-
+# ---------------- tick ----------------
 
 func _physics_process(delta: float) -> void:
 	if _mode == Mode.SIM:
@@ -706,7 +487,7 @@ func _physics_process(delta: float) -> void:
 		var it := child as BridgeItem
 		if it == null:
 			continue
-		var p := (it.global_position - ORIGIN) / WORLD_SCALE
+		var p := Arena.to_config(it.global_position)
 		tags.append([it.tag, p.x, p.y])
 
 	# Nearest gated station within reach, one per body.
@@ -728,7 +509,7 @@ func _physics_process(delta: float) -> void:
 
 		# For the game log: pose before this frame's move, beside the input
 		# the body is about to act on.
-		var at := (p.global_position - ORIGIN) / WORLD_SCALE
+		var at := Arena.to_config(p.global_position)
 		bodies[p.player_name] = {
 			"x": at.x, "y": at.y, "rot": p.rotation,
 			"carrying": p.carrying.tag if p.carrying != null else null,
@@ -755,8 +536,8 @@ func _on_state(state: Dictionary) -> void:
 		var mine: Dictionary = panels[_panel.player]
 		_panel.show_panel(mine)
 		if _markers != null:
-			_markers.set_marks(mine.get("markers", []), _to_world)
-		_show_notice(mine.get("notice", {}))
+			_markers.set_marks(mine.get("markers", []), Arena.to_world)
+		_pointer.show_notice(mine.get("notice", {}))
 
 	var commands: Dictionary = state.get("commands", {})
 	for p in _players:
@@ -901,7 +682,7 @@ func _apply_view(view: Dictionary) -> void:
 	_now = float(view.get("now", _now))
 	var at := {}
 	for t in view.get("tags", []):
-		at[int(t[0])] = _to_world(float(t[1]), float(t[2]))
+		at[int(t[0])] = Arena.to_world(float(t[1]), float(t[2]))
 	var bodies: Dictionary = view.get("bodies", {})
 	var holder := {}
 	for p in _players:
@@ -909,7 +690,7 @@ func _apply_view(view: Dictionary) -> void:
 		var b: Dictionary = bodies.get(p.player_name, {})
 		if b.is_empty():
 			continue
-		p.position = _to_world(float(b["x"]), float(b["y"]))
+		p.position = Arena.to_world(float(b["x"]), float(b["y"]))
 		p.rotation = float(b["rot"])
 		if b.get("carrying") != null:
 			holder[int(b["carrying"])] = p

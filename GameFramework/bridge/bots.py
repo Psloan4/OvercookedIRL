@@ -41,7 +41,7 @@ from __future__ import annotations
 import math
 from types import SimpleNamespace
 
-import actions as actions_mod
+from rules import actions as actions_mod
 from bridge import macro
 
 # Godot sizes the body off the Cooking station and puts the grab point at the

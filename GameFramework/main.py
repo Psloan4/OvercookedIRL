@@ -1,4 +1,3 @@
-import subprocess
 import sys
 import time
 import pygame
@@ -7,24 +6,19 @@ import argparse
 from PySide6.QtWidgets import QApplication, QStackedWidget
 from PySide6.QtCore import QTimer, QObject, QEvent, Qt
 
-from final_station import FinalStation
-from feed_relay import FeedRelay
-from item import ItemHandler
-from order import OrderHandler
-from station import Station
-from aruco_tag_detector import ArucoTagDetector
-from sound import SoundEffectPlayer
+from rules.final_station import FinalStation
+from vision.feed_relay import FeedRelay
+from rules.item import ItemHandler
+from rules.order import OrderHandler
+from rules.station import build_stations
+from vision.aruco_tag_detector import ArucoTagDetector
+from ui.sound import SoundEffectPlayer
 
-from style import APP_QSS
-from config import CAMERA_HOST, CAMERA_PORT, STATION_CAMERA_DEV, FINAL_CAMERA_DEV, GAME_SECONDS, TICK_MS, STATION_DEFS, FINAL_STATION_DEF, TABLE_REGION, PLAYER_CAMS, PLAYER_ZONES, PLAYER_TAG_IDS, STAGE_COLORS
-from ui_components import StartPage, GamePage, EndPage
-from final_window import FinalStationWindow
-from actions_window import ActionsWindow
-from actions import NAME_TO_STYPE
-
-
-pygame.mixer.init()
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+from ui.style import APP_QSS
+from config import STATION_CAMERA_DEV, FINAL_CAMERA_DEV, GAME_SECONDS, TICK_MS, FINAL_STATION_DEF, TABLE_REGION, PLAYER_CAMS, PLAYER_ZONES, PLAYER_TAG_IDS, STAGE_COLORS
+from ui.pages import StartPage, GamePage, EndPage
+from ui.final_window import FinalStationWindow
+from ui.actions_window import ActionsWindow
 
 
 # how many seconds of "get ready" countdown after Start is clicked (also
@@ -81,7 +75,8 @@ class KeyFilter(QObject):
         return super().eventFilter(obj, event)
 
 class OvercookedIRLApp:
-    def __init__(self, debug=False, show_final_window=False, embed_final_window=False, playerless=False, show_actions_window=False):
+    def __init__(self, sounds: SoundEffectPlayer, debug=False, show_final_window=False, embed_final_window=False, playerless=False, show_actions_window=False):
+        self.sounds = sounds
         self.debug = debug
         self.stack = QStackedWidget()
         self.stack.setWindowTitle("OvercookedIRL")
@@ -110,26 +105,9 @@ class OvercookedIRLApp:
                 print(f"\033[31m[WARN]\033[0m Player camera for zone '{zone_key}' unavailable "
                       f"({e}); treating it as always-present.")
 
-        self.stations: list[Station] = []
-        for d in STATION_DEFS:
-            station_name = d["name"]
-            if self.debug: print(f"Creating {station_name}...")
-            self.stations.append(
-                Station(
-                    name=station_name,
-                    x=d["x"], y=d["y"], w=d["w"], h=d["h"],
-                    scan_time=d["scan_time"],
-                    burn_time=d.get("burn_time", d["scan_time"]),
-                    type=d["type"],
-                    burn_type=d["burn_type"],
-                    combinable=d["combinable"],
-                    item_handler=self.item_handler,
-                    player_zone=d.get("player_zone"),
-                    cook_one=d.get("cook_one"),
-                    combine_both=d.get("combine_both"),
-                    debug=self.debug
-                )
-            )
+        self.stations = build_stations(self.item_handler, debug=self.debug)
+        if self.debug:
+            print("Created", ", ".join(s.name for s in self.stations.values()))
         self.final_station = FinalStation(
             self.final_feed_relay,
             self.item_handler,
@@ -195,8 +173,7 @@ class OvercookedIRLApp:
         self.points += inc
         self.game_page.set_points(self.points)
 
-        # INC_POINTS_SOUND.play()
-        sound_effect_player.play_increment_points()
+        self.sounds.play_increment_points()
 
     def start_game(self):
         self.points = 0
@@ -204,7 +181,7 @@ class OvercookedIRLApp:
 
         self.item_handler.clear()
         self.order_handler.clear()
-        for station in self.stations:
+        for station in self.stations.values():
             station.reset()
         self.final_station.reset()
         for view in self.final_views:
@@ -275,7 +252,7 @@ class OvercookedIRLApp:
         # scans, grace periods and order pacing pick up where they left off
         # instead of jumping forward by the paused duration on the next tick.
         delta = time.time() - self._pause_wall
-        for station in self.stations:
+        for station in self.stations.values():
             station.shift_time(delta)
         self.order_handler.shift_time(delta)
 
@@ -348,12 +325,12 @@ class OvercookedIRLApp:
         item_complete = False
         # The UI zones key off station.type; actions.py needs the "1"/"2a" keys.
         action_statuses: dict[str, dict] = {}
-        for d, station in zip(STATION_DEFS, self.stations):
+        for stype, station in self.stations.items():
             ids = [tag_id for (tag_id, cx, cy) in tags if station.contains(cx, cy)]
             present = player_present.get(station.player_zone, True)
             status = station._tick(ids, present)
             statuses[station.type] = status
-            action_statuses[NAME_TO_STYPE[d["name"]]] = status
+            action_statuses[stype] = status
             scan_progress.update(status.get("scans", {}))
             burning_map.update(status.get("burning", {}))
             combining_map.update(status.get("combining", {}))
@@ -365,9 +342,9 @@ class OvercookedIRLApp:
             if len(burnt) > 0:
                 item_burnt = True
         if item_burnt:
-            sound_effect_player.play_item_burnt()
+            self.sounds.play_item_burnt()
         if item_complete:
-            sound_effect_player.play_item_progressed()
+            self.sounds.play_item_progressed()
 
         final_status = self.final_station._tick()
         # Each delivered record carries its own score (see delivery.POINTS).
@@ -383,7 +360,7 @@ class OvercookedIRLApp:
 
         self.order_handler._tick()
         if self.order_handler.order_created:
-            sound_effect_player.play_order_created()
+            self.sounds.play_order_created()
         self.game_page.update_orders(self.order_handler.orders)
 
         if self.actions_window is not None:
@@ -523,17 +500,13 @@ if __name__ == "__main__":
     )
     args = parser.parse_args()
 
-    if args.miku:
-        INC_POINTS_SOUND = pygame.mixer.Sound(os.path.join(BASE_DIR, "assets", "miku-miku-beam-made-with-Voicemod.mp3"))
-    else:
-        INC_POINTS_SOUND = pygame.mixer.Sound(os.path.join(BASE_DIR, "assets", "inc_points.mp3"))
-
     app = QApplication()
     app.setStyleSheet(APP_QSS)
 
-    sound_effect_player = SoundEffectPlayer(args.miku)
+    pygame.mixer.init()
 
     ui = OvercookedIRLApp(
+        sounds=SoundEffectPlayer(args.miku),
         debug=args.debug,
         show_final_window=args.final_station,
         embed_final_window=args.final_embedded,

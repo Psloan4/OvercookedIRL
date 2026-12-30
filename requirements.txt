@@ -13,5 +13,9 @@ pygame
 anthropic
 openai
 
-# aruco_generator.py
+# tags/aruco_generator.py --show
 matplotlib
+
+# Tests
+pytest
+pytest-xdist            # runs them in parallel

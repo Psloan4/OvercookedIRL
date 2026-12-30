@@ -14,23 +14,22 @@ import random
 from dataclasses import dataclass, field
 
 from config import (
-    STATION_DEFS,
     GAME_SECONDS,
     IDS,
 )
-from delivery import resolve_delivery, SCORED, BINNED, NOTHING
-from item import ItemHandler
-from order import OrderHandler
-from station import Station
+from rules.delivery import resolve_delivery, SCORED, BINNED, NOTHING
+from rules.item import ItemHandler
+from rules.order import OrderHandler
+from rules.station import build_stations
 
-import actions as A
+from rules import actions as A
 from sim.cost_model import FlatCost
 
 # Where a loose item sits when it isn't at any station -- the shared counter.
 TABLE = "TABLE"
 
-_NAME_TO_DEST = A._NAME_TO_DEST
-_NAME_TO_STYPE = A.NAME_TO_STYPE
+# "1"/"2a"/"2b"/"3" -> COOK/SLICE/...
+_STYPE_TO_DEST = {A.NAME_TO_STYPE[name]: dest for name, dest in A._NAME_TO_DEST.items()}
 
 # Tags that are real food. Player head tags and the camera's phantom tag 17
 # never become items.
@@ -91,28 +90,7 @@ class World:
         self.items = ItemHandler()
         self.orders = OrderHandler(clock=clock)
 
-        self.stations: list[Station] = []
-        self._dest: dict[int, str] = {}    # id(station) -> COOK/SLICE/...
-        self._stype: dict[int, str] = {}   # id(station) -> "1"/"2a"/"2b"/"3"
-        for d in STATION_DEFS:
-            st = Station(
-                name=d["name"],
-                x=d["x"], y=d["y"], w=d["w"], h=d["h"],
-                scan_time=d["scan_time"],
-                burn_time=d.get("burn_time", d["scan_time"]),
-                type=d["type"],
-                burn_type=d["burn_type"],
-                combinable=d["combinable"],
-                item_handler=self.items,
-                player_zone=d.get("player_zone"),
-                cook_one=d.get("cook_one"),
-                combine_both=d.get("combine_both"),
-                debug=False,
-                clock=clock,
-            )
-            self.stations.append(st)
-            self._dest[id(st)] = _NAME_TO_DEST[d["name"]]
-            self._stype[id(st)] = _NAME_TO_STYPE[d["name"]]
+        self.stations = build_stations(self.items, clock)
 
         if agents is None:
             agents = [AgentSpec("agent1"), AgentSpec("agent2")]
@@ -147,8 +125,8 @@ class World:
     def _tick_stations(self) -> dict[str, dict]:
         """Advance every station one dt, exactly as main.py's loop does."""
         statuses: dict[str, dict] = {}
-        for st in self.stations:
-            dest = self._dest[id(st)]
+        for stype, st in self.stations.items():
+            dest = _STYPE_TO_DEST[stype]
             # Gated stations only progress while somebody stands there.
             if st.player_zone is None:
                 present = True
@@ -157,7 +135,7 @@ class World:
             # _tick mutates the list it's given (cook_one filtering), so hand it
             # a fresh one each time.
             status = st._tick(list(self._tags_at(dest)), present)
-            statuses[self._stype[id(st)]] = status
+            statuses[stype] = status
         return statuses
 
     # --- delivery -----------------------------------------------------------

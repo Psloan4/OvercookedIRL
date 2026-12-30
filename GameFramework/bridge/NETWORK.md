@@ -93,17 +93,17 @@ Each simulation's console output goes to `logs/godot/<game>.txt`.
 
 ## Running one game by hand
 
-`bridge.host` just starts one `bridge.netgame` per port. To run a game
+`bridge.host` just starts one `bridge.net.netgame` per port. To run a game
 yourself:
 
-    python -m bridge.netgame --port 8777 --game game1              # starts its own simulation
-    python -m bridge.netgame --port 8777 --sim window              # with the simulation visible
-    python -m bridge.netgame --port 8777 --sim none                # start Godot yourself with -- --sim
+    python -m bridge.net.netgame --port 8777 --game game1              # starts its own simulation
+    python -m bridge.net.netgame --port 8777 --sim window              # with the simulation visible
+    python -m bridge.net.netgame --port 8777 --sim none                # start Godot yourself with -- --sim
 
 ## Testing
 
-    python -m bridge.netgame_test             # stand-in simulation and players, no Godot
-    python -m bridge.netgame_test --godot     # the real simulation, no window
+    python -m bridge.tests.netgame_test             # stand-in simulation and players, no Godot
+    python -m bridge.tests.netgame_test --godot     # the real simulation, no window
 
 To try it alone on one computer, run `python -m bridge.host` and then
 `python -m bridge.join` twice; both windows use `--host 127.0.0.1` by default.
@@ -123,18 +123,18 @@ To try it alone on one computer, run `python -m bridge.host` and then
 | | |
 |---|---|
 | `host.py` | starts several games, prints how to join |
-| `netgame.py` | one networked game: seats, ready-up, passing clicks and views around |
+| `net/netgame.py` | one networked game: seats, ready-up, passing clicks and views around |
 | `join.py` | opens a player window |
 | `game.py` | the rules, bots, executors and log for one game, shared with `server.py` |
-| `godot.py` | where Godot and the Godot project are |
-| `netgame_test.py` | the test above |
+| `net/godot.py` | where Godot and the Godot project are |
+| `tests/netgame_test.py` | the test above |
 
 In Godot, `bridge_map.gd` runs as the simulation with `-- --sim` and as a
 player window with `-- --join`. `bridge_client.gd` sends a hello saying which
 one it is and reconnects by itself if the link drops.
 
 The server sends the simulation and the players these messages, on top of
-those in `protocol.py`:
+those in `net/protocol.py`:
 
 | from | message | meaning |
 |---|---|---|

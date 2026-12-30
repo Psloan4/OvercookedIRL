@@ -3,7 +3,7 @@ extends CanvasLayer
 
 ## The live game's top bar: order tickets on the left, POINTS in the middle,
 ## TIME LEFT on the right, each on a white rounded card. Mirrors GamePage /
-## OrderRail / OrderTicket in ui_components.py and the #Card style in style.py,
+## OrderRail / OrderTicket in ui/orders.py and the #Card style in style.py,
 ## scaled down for the simulator window.
 ##
 ## Screen space (a CanvasLayer), so the camera's zoom never touches it;

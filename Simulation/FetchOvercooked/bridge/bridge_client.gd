@@ -2,7 +2,7 @@ class_name BridgeClient
 extends Node
 
 ## TCP link to the Python rules engine (GameFramework/bridge/server.py, or
-## bridge/netgame.py for a networked game). Transport only -- it knows nothing
+## bridge/net/netgame.py for a networked game). Transport only -- it knows nothing
 ## about the game. If the link is down it keeps retrying, so Godot can start
 ## before the server does.
 

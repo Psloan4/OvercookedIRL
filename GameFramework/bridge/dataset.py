@@ -45,7 +45,7 @@ from bridge.engine import FOOD_TAGS
 from config import (COMBINATIONS, COMPLETE_STATES, GAME_SECONDS,
                     ICE_CREAM_FLAVORS, PLAYER_ZONES, RECIPIES, STATION_DEFS,
                     TABLE_REGION)
-from actions import NAME_TO_STYPE
+from rules.actions import NAME_TO_STYPE
 
 _tx, _ty, _tw, _th = TABLE_REGION
 CENTRE = (_tx + _tw / 2.0, _ty + _th / 2.0)

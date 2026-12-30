@@ -1,7 +1,7 @@
 """How to make each order: the steps the in-game Instructions screen shows.
 
 The rules (config.py, station.py) decide what an item becomes; this file
-only describes those rules for players. bridge.recipes_test runs every
+only describes those rules for players. bridge.tests.recipes_test runs every
 recipe here through the real rules engine, step by step, so the screen
 can't tell players something the game doesn't do.
 

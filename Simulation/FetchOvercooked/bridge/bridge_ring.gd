@@ -2,7 +2,7 @@ class_name BridgeRing
 extends Node2D
 
 ## The destination ring painted over an item, mirroring _ItemImage in
-## ui_components.py: a solid ring in the colour of the station the item is
+## ui/item_icons.py: a solid ring in the colour of the station the item is
 ## bound for, a split ring when it has two destinations, and a pulsing green
 ## ring -- which replaces the destination ring -- once it is ready to combine.
 

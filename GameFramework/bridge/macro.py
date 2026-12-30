@@ -21,7 +21,7 @@ import math
 from bridge.engine import FOOD_TAGS, bridge_final_def
 from config import (FINAL_STATION_SECTIONS, IDS, STAGE_COLORS, STATION_COLORS,
                     STATION_DEFS, TABLE_REGION)
-from actions import NAME_TO_STYPE
+from rules.actions import NAME_TO_STYPE
 
 # --- Vocabulary -------------------------------------------------------------
 

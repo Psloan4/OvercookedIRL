@@ -34,11 +34,11 @@ from config import (
     COMPLETE_STATES,
     IDS,
 )
-from actions import NAME_TO_STYPE
-from final_station import FinalStation
-from item import ItemHandler
-from order import OrderHandler
-from station import Station
+from rules.actions import NAME_TO_STYPE
+from rules.final_station import FinalStation
+from rules.item import ItemHandler
+from rules.order import OrderHandler
+from rules.station import build_stations
 
 # ASSET_MAP's filenames live here. Sent as an absolute path because Godot's
 # res:// can't reach outside its own project -- the client loads them at
@@ -55,7 +55,7 @@ FOOD_TAGS = tuple(t for t, kind in IDS.items() if kind not in ("PLAYER", "THE GH
 def order_icons() -> dict:
     """Order type -> the picture its ticket shows, as the live game picks it.
 
-    Same rule as OrderTicket in ui_components.py: generic "ice_cream" orders
+    Same rule as OrderTicket in ui/orders.py: generic "ice_cream" orders
     have no art of their own, so they show vanilla (any flavour completes it).
     """
     icons = {}
@@ -75,34 +75,6 @@ def bridge_final_def() -> dict:
     place in table space -- the one frame observations arrive in."""
     x, y, w, h = FINAL_STATION_TABLE_RECT
     return {**FINAL_STATION_DEF, "x": x, "y": y, "w": w, "h": h}
-
-
-def build_stations(item_handler, clock, debug=False):
-    """The STATION_DEFS -> Station construction, in one place.
-
-    Returns (stations, stype_by_station_id) where stype is the "1"/"2a" key
-    that actions.py and the UI index statuses by.
-    """
-    stations, stype = [], {}
-    for d in STATION_DEFS:
-        st = Station(
-            name=d["name"],
-            x=d["x"], y=d["y"], w=d["w"], h=d["h"],
-            scan_time=d["scan_time"],
-            burn_time=d.get("burn_time", d["scan_time"]),
-            type=d["type"],
-            burn_type=d["burn_type"],
-            combinable=d["combinable"],
-            item_handler=item_handler,
-            player_zone=d.get("player_zone"),
-            cook_one=d.get("cook_one"),
-            combine_both=d.get("combine_both"),
-            debug=debug,
-            clock=clock,
-        )
-        stations.append(st)
-        stype[id(st)] = NAME_TO_STYPE[d["name"]]
-    return stations, stype
 
 
 def client_config() -> dict:
@@ -155,7 +127,7 @@ class Engine:
         clock = lambda: self.now
         self.items = ItemHandler()
         self.orders = OrderHandler(DEBUG=debug, clock=clock)
-        self.stations, self._stype = build_stations(self.items, clock, debug)
+        self.stations = build_stations(self.items, clock, debug)
         # feed_relay is None: we only ever call process(), never _tick().
         self.final = FinalStation(None, self.items, self.orders, bridge_final_def())
 
@@ -172,7 +144,7 @@ class Engine:
         self.now = 0.0
         self.items.clear()
         self.orders.clear()
-        for st in self.stations:
+        for st in self.stations.values():
             st.reset()
         self.final.reset()
         self.orders.start_game()
@@ -191,11 +163,11 @@ class Engine:
         tags = [(int(t), float(x), float(y)) for t, x, y in tags]
 
         statuses, scans, burning, combining, combine_ready = {}, {}, {}, {}, set()
-        for st in self.stations:
+        for stype, st in self.stations.items():
             ids = [t for (t, x, y) in tags if st.contains(x, y)]
             present = players.get(st.player_zone, True)
             status = st._tick(ids, present)
-            statuses[self._stype[id(st)]] = status
+            statuses[stype] = status
             scans.update(status.get("scans", {}))
             burning.update(status.get("burning", {}))
             combining.update(status.get("combining", {}))

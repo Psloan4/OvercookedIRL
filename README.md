@@ -55,8 +55,10 @@ This needs the table, the tagged blocks and the cameras.
    python multiplecamreader.py --stream
    ```
 
-2. On the computer running the game, set `CAMERA_HOST` in
-   [config.py](GameFramework/config.py) to that address, then:
+2. On the computer running the game, copy
+   [local_settings.example.py](GameFramework/local_settings.example.py) to
+   `local_settings.py` in the same folder and set `CAMERA_HOST` to that address.
+   Git ignores the copy, so it's only for that computer. Then:
 
    ```powershell
    cd GameFramework
@@ -71,40 +73,44 @@ stations work without a player standing there, which helps when testing, and
 
 | Folder | What it is |
 |---|---|
-| `GameFramework/` | The game: rules, live game windows, tag detection |
+| `GameFramework/` | The live game (`main.py`) and all its settings (`config.py`) |
+| `GameFramework/rules/` | What items, stations and orders do. The simulator uses these too |
+| `GameFramework/ui/` | The live game's windows and sounds |
+| `GameFramework/vision/` | Camera feeds and tag detection |
 | `GameFramework/bridge/` | The simulator's Python side: server, bots, networked play, logs, training data |
 | `GameFramework/sim/` | Fast simulation with no graphics, used to tune the action weights |
-| `Simulation/FetchOvercooked/` | The simulator's Godot side. The current game is in its `bridge/` folder |
+| `Simulation/FetchOvercooked/` | The simulator's Godot side |
 | `Cameras/` | Camera streaming, and a tool to find which camera has which number |
 | `Fetch/` | ROS code for the Fetch robot. Runs on Linux, separately from the game |
-| `aruco_generator.py`, `tags/` | Makes 3D-printable tags for the blocks |
+| `tags/` | Makes 3D-printable tags for the blocks: `python tags/aruco_generator.py --tag 11` |
+| `tests/` | The tests |
 
 ## Where to start reading
 
 1. [config.py](GameFramework/config.py): stations, recipes, orders and timings.
    Most changes to the game start here.
-2. [station.py](GameFramework/station.py) and
-   [item.py](GameFramework/item.py): how an item turns into the next thing.
-3. [order.py](GameFramework/order.py) and
-   [delivery.py](GameFramework/delivery.py): orders and scoring.
+2. [station.py](GameFramework/rules/station.py) and
+   [item.py](GameFramework/rules/item.py): how an item turns into the next thing.
+3. [order.py](GameFramework/rules/order.py) and
+   [delivery.py](GameFramework/rules/delivery.py): orders and scoring.
 4. Then either [main.py](GameFramework/main.py) for the live game, or
    [engine.py](GameFramework/bridge/engine.py) and
    [game.py](GameFramework/bridge/game.py) for the simulator.
 
-[actions.py](GameFramework/actions.py) lists and ranks the moves available at
+[actions.py](GameFramework/rules/actions.py) lists and ranks the moves available at
 any moment. The Planner bot uses it.
 
 ## Check your changes
 
-These need no Godot, cameras or API keys. Run them from `GameFramework/`:
+From the repo's top folder:
 
 ```powershell
-python -m bridge.selftest         # makes and delivers a burger
-python -m bridge.recipes_test     # every recipe on the Instructions screen
-python -m bridge.executor_test    # click-to-act and the Planner bot
-python -m bridge.netgame_test     # networked play
-python -m bridge.llm_test         # language-model cooks, with a fake API
+python -m pytest
 ```
+
+It needs no Godot, cameras or API keys. GitHub runs the same tests on every
+push. To see one test's full output, run its script from `GameFramework/`, for
+example `python -m bridge.tests.recipes_test`.
 
 If you change a recipe or bring a dish back, update
 [recipes.py](GameFramework/bridge/recipes.py) too; `recipes_test` fails if the

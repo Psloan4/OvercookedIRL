@@ -3,7 +3,7 @@
 There are no sockets here. Two front ends drive a Game:
 
   bridge.server   one Godot window on this computer, keyboard or click panel
-  bridge.netgame  a simulation plus a player window on each lab computer
+  bridge.net.netgame  a simulation plus a player window on each lab computer
 
 Each hands the Game what the simulation sent (`reset`, `observe`) and sends
 back what it returns. The Game runs the rules, the bots and the click-to-act

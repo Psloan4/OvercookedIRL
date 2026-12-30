@@ -247,15 +247,15 @@ def main():
     if args.headless:
         print("Running headless. Press Ctrl+C to quit.")
     else:
-        print("Press Crtl+C to quit.")
+        print("Press Q or Esc in the window, or Ctrl+C here, to quit.")
 
     start_time = time.time()
-    timeout = 3600  * 3 # 1 hour * 3
+    timeout = 3 * 3600  # seconds
 
     try:
         while True:
             if time.time() - start_time >= timeout:
-                print("1-hour time limit reached. Shutting down.")
+                print("3-hour time limit reached. Shutting down.")
                 break
 
             dashboard_frames = []

@@ -13,7 +13,7 @@ import json
 import os
 import random
 
-import actions as A
+from rules import actions as A
 from sim.world import play
 
 # START actions never reach the sim (every tag already sits on the table), so

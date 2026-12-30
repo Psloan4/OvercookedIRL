@@ -12,7 +12,7 @@ from __future__ import annotations
 import argparse
 import subprocess
 
-from bridge import godot
+from bridge.net import godot
 
 
 def main():
