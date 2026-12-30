@@ -270,7 +270,7 @@ class TaskPlayer:
             if here != dest or did != f"GOTO:{dest}":
                 return "act", f"GOTO:{dest}"
             if not macro.free_spots(dest, obs, tag):
-                return "fail", f"{macro.STATION_NAME[dest]} is full"
+                return "fail", f"{macro.STATION_NAMES[dest]} is full"
             return "act", macro.PLACE
         if carrying is not None:
             return "fail", f"your hands are full with #{carrying}"

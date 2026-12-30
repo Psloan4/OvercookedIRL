@@ -20,14 +20,11 @@ import math
 
 from bridge.engine import FOOD_TAGS, bridge_final_def
 from config import (FINAL_STATION_SECTIONS, IDS, STAGE_COLORS, STATION_COLORS,
-                    STATION_DEFS, TABLE_REGION)
-from rules.actions import NAME_TO_STYPE
+                    STATION_DEFS, STATION_NAMES, TABLE_REGION)
 
 # --- Vocabulary -------------------------------------------------------------
 
-STATIONS = ("1", "2a", "2b", "3", "4")
-STATION_NAME = {NAME_TO_STYPE[d["name"]]: d["name"] for d in STATION_DEFS}
-STATION_NAME["4"] = "Delivery"
+STATIONS = tuple(STATION_NAMES)         # "1", "2a", "2b", "3", "4"
 
 STOP = "STOP"
 PLACE = "PLACE"
@@ -72,10 +69,10 @@ BOARD = (_F["x"], _F["y"], _F["x"] + _F["w"], _F["y"] + _F["h"])
 
 # Outward normal of the table edge each station touches.
 _NORMAL = {"1": (-1.0, 0.0), "2a": (0.0, -1.0), "2b": (0.0, 1.0), "3": (1.0, 0.0)}
-_RECT = {NAME_TO_STYPE[d["name"]]: (d["x"], d["y"], d["x"] + d["w"], d["y"] + d["h"])
+_RECT = {d["id"]: (d["x"], d["y"], d["x"] + d["w"], d["y"] + d["h"])
          for d in STATION_DEFS}
 _RECT["4"] = BOARD
-GATED = {NAME_TO_STYPE[d["name"]] for d in STATION_DEFS if d.get("player_zone")}
+GATED = {d["id"] for d in STATION_DEFS if d.get("player_zone")}
 
 
 class Spot:
@@ -270,12 +267,12 @@ def labels(obs, state, me, ids) -> dict[str, str]:
         if verb == "STOP":
             out[a] = "Stop"
         elif verb == "GOTO":
-            out[a] = f"{STATION_NAME[arg]} ({arg})"
+            out[a] = f"{STATION_NAMES[arg]} ({arg})"
         elif verb == "PICK":
             t = int(arg)
             x, y = pos.get(t, (None, None))
             s = where(x, y) if x is not None else None
-            at = STATION_NAME[s] if s else "floor"
+            at = STATION_NAMES[s] if s else "floor"
             out[a] = f"{_pretty(_item_state(state, t))} @ {at}  #{t}"
         elif verb == "PLACE":
             # Also asked after a place finishes (it is still `current`), when
@@ -283,7 +280,7 @@ def labels(obs, state, me, ids) -> dict[str, str]:
             s = station_at(body)
             held = body.get("carrying")
             what = f" {_pretty(_item_state(state, held))}" if held is not None else ""
-            out[a] = f"Place{what} @ {STATION_NAME.get(s, '?')}" if s else f"Place{what}"
+            out[a] = f"Place{what} @ {STATION_NAMES.get(s, '?')}" if s else f"Place{what}"
     return out
 
 
@@ -408,7 +405,7 @@ def resolve(target, obs, state, me, plan=()) -> tuple[list[str], str]:
             return [go], ""
         if PLACE in legal_after(obs, state, me, list(plan) + [go]):
             return [go, PLACE], ""
-        return [go], f"{STATION_NAME[arg]} is full"
+        return [go], f"{STATION_NAMES[arg]} is full"
     return [], f"nothing to do with {target!r}"
 
 

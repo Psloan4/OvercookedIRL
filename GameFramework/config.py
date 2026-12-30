@@ -45,27 +45,30 @@ STATION_COLORS = {
     "4":  "#a855f7",   # Delivery  (purple)
 }
 
+# A station is known by its id everywhere in the code: "1", "2a", "2b", "3", and
+# "4" for Delivery (FINAL_STATION_DEF). accepts lists the item states it works on,
+# burn_type the ones among them that it ruins.
 STATION_DEFS = [
     #Station 1: Cooking
-    dict(name="Cooking",
+    dict(id="1", name="Cooking",
          x=7, y=110, w=155, h=322, scan_time=12, burn_time=12,
-         type=tuple(["raw_patty", "cooked_patty", "cheese_patty", "sliced_fries", "cooked_fries", "raw_pizza", "cooked_pizza"]),
+         accepts=tuple(["raw_patty", "cooked_patty", "cheese_patty", "sliced_fries", "cooked_fries", "raw_pizza", "cooked_pizza"]),
          burn_type=tuple(["cooked_patty", "cheese_patty", "cooked_fries", "cooked_pizza"]),
          combinable=[],
          color=STATION_COLORS["1"]),
     #Station 2a: Slicing
-    dict(name="Slicing",
+    dict(id="2a", name="Slicing",
          x=7 + 155, y=110, w=253, h=155, scan_time=4,
-         type=tuple(["2a", "raw_potato", "cheese_block", "cooked_pizza"]),
+         accepts=tuple(["raw_potato", "cheese_block", "cooked_pizza"]),
          burn_type=tuple([]),
          combinable=[],
          player_zone="2a",
          color=STATION_COLORS["2a"],
          cook_one = True),
     #Station 2b: Combine 
-    dict(name="Assembling",
+    dict(id="2b", name="Assembling",
          x=7 + 155, y=110 + 155, w=253, h=167, scan_time=2,
-         type= tuple(["cheese_patty", "cooked_patty", "sliced_cheese", "cooked_fries", "dough", "sauced_dough"]),
+         accepts=tuple(["cheese_patty", "cooked_patty", "sliced_cheese", "cooked_fries", "dough", "sauced_dough"]),
          burn_type=tuple([]),
          combinable=["sliced_cheese","cooked_patty", "cooked_fries", "sauced_dough"],
          player_zone="2b",
@@ -73,9 +76,9 @@ STATION_DEFS = [
          cook_one=True,
          combine_both=False),
     #Station 3: Plating
-    dict(name="Plating",
+    dict(id="3", name="Plating",
          x=7 + 155 + 253, y=110, w=196, h=322, scan_time=4, burn_time = 14,
-         type=tuple(["assembled_burger", "cooked_fries", "cone", "vanilla", "chocolate", "strawberry", "cheese_fries"]),
+         accepts=tuple(["assembled_burger", "cooked_fries", "cone", "vanilla", "chocolate", "strawberry", "cheese_fries"]),
          burn_type=tuple(["vanilla", "chocolate", "strawberry"]),
          combinable=[],
          player_zone="3",
@@ -84,26 +87,23 @@ STATION_DEFS = [
 ]
 
 FINAL_STATION_DEF = dict(
+    id="4",
+    name="Delivery",
     x=186,
     y=9,
     w=223,
     h=84,
-    type="4",
     required_frames=2,
     show_window=True,  # pop the delivery station out into its own window
     embed_window=False,  # instead/also show it as a panel inside the main window
     color=STATION_COLORS["4"],
 )
 
+# Station id -> the name players see.
+STATION_NAMES = {d["id"]: d["name"] for d in [*STATION_DEFS, FINAL_STATION_DEF]}
+
 #Grace seconds determines the amount of time a station can miss a tag before considering it gone
 GRACE_SECONDS = 1.0
-
-GRID_PLACEMENT = {
-    "1":  (0, 0, 2, 1),  # row, col, colSpan, rowSpan
-    "2a": (0, 1, 1, 1),
-    "2b": (1, 1, 1, 1),
-    "3":  (0, 2, 2, 1),
-}
 
 # Two physical blocks per food type, matching the five sections of the
 # real delivery board. A block added here needs one printed there.

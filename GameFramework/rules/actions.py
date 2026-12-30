@@ -38,40 +38,15 @@ from config import (
     COMPLETE_STATES,
     ICE_CREAM_FLAVORS,
     RECIPIES,
+    STATION_NAMES,
 )
 
-# --- Destinations (the real stations; DELIVER doubles as the trash) ---------
-COOK = "COOK"          # station 1  (ungated)
-SLICE = "SLICE"        # station 2a (gated)
-ASSEMBLE = "ASSEMBLE"  # station 2b (gated)
-PLATE = "PLATE"        # station 3  (gated)
-DELIVER = "DELIVER"    # station 4  (ungated) -- also discards non-base items
-
-# Config station name -> destination label.
-_NAME_TO_DEST = {
-    "Cooking": COOK,
-    "Slicing": SLICE,
-    "Assembling": ASSEMBLE,
-    "Plating": PLATE,
-}
-
-# Station status key (station.type) -> destination label + friendly name.
-_STYPE_TO_DEST = {"1": COOK, "2a": SLICE, "2b": ASSEMBLE, "3": PLATE, "4": DELIVER}
-_DEST_NAME = {
-    COOK: "Cooking",
-    SLICE: "Slicing",
-    ASSEMBLE: "Assembling",
-    PLATE: "Plating",
-    DELIVER: "Delivery",
-}
-
-# Config station name -> the key available_actions() expects in station_status.
-# Station.type can't be used: only Slicing's tuple carries its sentinel.
-_DEST_TO_STYPE = {dest: stype for stype, dest in _STYPE_TO_DEST.items()}
-NAME_TO_STYPE = {name: _DEST_TO_STYPE[dest] for name, dest in _NAME_TO_DEST.items()}
-
-# Tokens that appear in a station's `type` tuple but aren't real item states.
-_SENTINELS = {"1", "2a", "2b", "3", "4"}
+# --- Station ids (see config.STATION_DEFS); DELIVER doubles as the trash -----
+COOK = "1"         # ungated
+SLICE = "2a"       # gated
+ASSEMBLE = "2b"    # gated
+PLATE = "3"        # gated
+DELIVER = "4"      # ungated -- also discards non-base items
 
 # States that score at Delivery. Ice-cream flavors satisfy the "ice_cream" order
 # (see final_station.py's flavor -> "ice_cream" remap).
@@ -108,12 +83,8 @@ def _build_productive_index() -> dict[str, set[str]]:
     """state -> set of destinations that ADVANCE it (burn paths excluded)."""
     index: dict[str, set[str]] = {}
     for d in STATION_DEFS:
-        dest = _NAME_TO_DEST.get(d["name"])
-        if dest is None:
-            continue
-        advancing = set(d["type"]) - set(d.get("burn_type", ())) - _SENTINELS
-        for state in advancing:
-            index.setdefault(state, set()).add(dest)
+        for state in set(d["accepts"]) - set(d.get("burn_type", ())):
+            index.setdefault(state, set()).add(d["id"])
     for state in DELIVERABLE:
         index.setdefault(state, set()).add(DELIVER)
     return index
@@ -131,13 +102,9 @@ def _build_partners() -> dict[str, set[str]]:
 PRODUCTIVE_DEST = _build_productive_index()
 COMBINE_PARTNERS = _build_partners()
 
-# dest -> the item states that station actually works on. Used to tell whether a
+# Station id -> the item states that station works on. Used to tell whether a
 # gated station has real work sitting in it while nobody is attending.
-_DEST_ACCEPTS: dict[str, set[str]] = {}
-for _d in STATION_DEFS:
-    _dest = _NAME_TO_DEST.get(_d["name"])
-    if _dest:
-        _DEST_ACCEPTS[_dest] = set(_d["type"]) - _SENTINELS
+_ACCEPTS = {d["id"]: set(d["accepts"]) for d in STATION_DEFS}
 
 # --- Order -> "what to start" ------------------------------------------------
 # The base ingredients you physically put down to BEGIN each ordered dish. Most
@@ -283,7 +250,7 @@ URGENCY_MAX = 15.0
 class Action:
     verb: str                       # "MOVE" | "WAIT"
     kind: str                       # progress|combine|deliver|trash|wait
-    dest: str | None = None         # destination / station label
+    dest: str | None = None         # station id
     tag: int | None = None          # concrete tag (live) or None (template/global)
     item_state: str | None = None   # the item's state this action applies to
     note: str = ""                  # human-readable annotation
@@ -306,16 +273,16 @@ class Action:
 
     def label(self) -> str:
         if self.verb == "WAIT":
-            where = _DEST_NAME.get(self.dest, self.dest)
+            where = STATION_NAMES.get(self.dest, self.dest)
             base = f"WAIT at {where}"
             return f"{base} -- {self.note}" if self.note else base
         if self.kind == "start":
-            where = _DEST_NAME.get(self.dest, self.dest)
+            where = STATION_NAMES.get(self.dest, self.dest)
             base = f"START {self.item_state} at {where}"
             return f"{base}  ({self.note})" if self.note else base
         who = f"tag {self.tag} " if self.tag is not None else ""
         extra = f"  ({self.note})" if self.note else ""
-        return f"MOVE {who}{self.item_state} -> {self.dest}{extra}"
+        return f"MOVE {who}{self.item_state} -> {STATION_NAMES.get(self.dest, self.dest)}{extra}"
 
 
 def _wait_actions(present_items, station_status) -> list[Action]:
@@ -330,12 +297,11 @@ def _wait_actions(present_items, station_status) -> list[Action]:
         return []
     tag_state = {it.get("id"): it.get("state") for it in present_items}
     waits: list[Action] = []
-    for stype, st in station_status.items():
+    for dest, st in station_status.items():
         if not st or not st.get("gated"):
             continue
         scans = st.get("scans", {}) or {}
         combine_ready = st.get("combine_ready", {}) or {}
-        dest = _STYPE_TO_DEST.get(stype, stype)
         if not scans and not combine_ready:
             # Gated station with items sitting in it but nothing scanning --
             # nobody is there to start it. Without this branch there is no
@@ -343,7 +309,7 @@ def _wait_actions(present_items, station_status) -> list[Action]:
             # accumulate items forever and the whole line deadlocks.
             waiting = [
                 t for t in (st.get("ids") or ())
-                if tag_state.get(t) in _DEST_ACCEPTS.get(dest, ())
+                if tag_state.get(t) in _ACCEPTS.get(dest, ())
             ]
             if not waiting:
                 continue
@@ -367,7 +333,7 @@ def _wait_actions(present_items, station_status) -> list[Action]:
         if not present:
             note += " -- nobody there, scan resetting!"
         waits.append(
-            Action("WAIT", "wait", dest=_STYPE_TO_DEST.get(stype, stype),
+            Action("WAIT", "wait", dest=dest,
                    item_state=None, note=note, ready=present)
         )
     return waits
@@ -489,7 +455,7 @@ def available_actions(present_items, orders=(), station_status=None) -> list[Act
     present_items:  iterable of dicts each with at least 'id' and 'state'
                     (main.py's render_list rows work directly).
     orders:         iterable of objects with a `.type` attr (OrderHandler.orders).
-    station_status: optional {station.type: status_dict} from Station._tick(),
+    station_status: optional {station id: status_dict} from Station._tick(),
                     used to surface WAIT actions. Omit it and WAIT is skipped.
 
     Returns a flat list[Action], most-worth-doing first.
@@ -508,11 +474,8 @@ def available_actions(present_items, orders=(), station_status=None) -> list[Act
     # we suppress it. Burn scans are excluded -- there you DO want to move it.
     progressing_at: dict[str, set] = {}
     if station_status:
-        for stype, st in station_status.items():
+        for dest, st in station_status.items():
             if not st:
-                continue
-            dest = _STYPE_TO_DEST.get(stype)
-            if dest is None:
                 continue
             burning = st.get("burning", {}) or {}
             for tag in (st.get("scans", {}) or {}):
@@ -624,7 +587,7 @@ if __name__ == "__main__":
             by_state.setdefault(a.item_state, []).append(a)
     for state, acts in by_state.items():
         dests = "   ".join(
-            f"{a.dest}{' [' + a.note + ']' if a.note else ''}" for a in acts
+            f"{STATION_NAMES[a.dest]}{' [' + a.note + ']' if a.note else ''}" for a in acts
         )
         print(f"    {state:<22} {dests}")
     print("\n  START (per open order -- what to put down):")

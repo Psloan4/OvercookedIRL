@@ -9,7 +9,7 @@ from config import COMBINATIONS, GAME_SECONDS, STATION_DEFS
 
 MAX_TASKS = 4
 
-_DEF = {stype: d for stype, d in zip(("1", "2a", "2b", "3"), STATION_DEFS)}
+_DEF = {d["id"]: d for d in STATION_DEFS}
 
 SCHEMA = {
     "type": "object",
@@ -39,7 +39,7 @@ SCHEMA = {
 def instructions() -> str:
     """The fixed part of the prompt. Recipes and times come from recipes.py
     and config.py, so they follow the game when it changes."""
-    names = macro.STATION_NAME
+    names = macro.STATION_NAMES
     lines = [
         "You are a cook in a fast two-player cooking game. Your partner is the "
         "other cook. You share one score, so work as a team: do the jobs your "
@@ -121,7 +121,7 @@ def unfinished(state, tags, tag) -> bool:
     s = macro.where(*tags[tag])
     d = _DEF.get(s)
     st = _state_of(state, tag)
-    if d is None or st not in d["type"] or st in d["burn_type"]:
+    if d is None or st not in d["accepts"] or st in d["burn_type"]:
         return False
     if st not in d["combinable"]:
         return True
@@ -133,19 +133,19 @@ def unfinished(state, tags, tag) -> bool:
 
 def _place(body) -> str:
     s = macro.station_at(body)
-    return f"at {macro.STATION_NAME[s]} ({s})" if s else "walking"
+    return f"at {macro.STATION_NAMES[s]} ({s})" if s else "walking"
 
 
 def task_text(task) -> str:
     if task["do"] == "move":
-        return f"move #{task['item']} to {macro.STATION_NAME[task['station']]}"
-    return f"attend {macro.STATION_NAME[task['station']]}"
+        return f"move #{task['item']} to {macro.STATION_NAMES[task['station']]}"
+    return f"attend {macro.STATION_NAMES[task['station']]}"
 
 
 def _action_text(action) -> str:
     verb, arg = macro.parse(action)
     return {"PICK": f"pick up #{arg}",
-            "GOTO": f"go to {macro.STATION_NAME.get(arg, arg)}",
+            "GOTO": f"go to {macro.STATION_NAMES.get(arg, arg)}",
             "PLACE": "put it down", "STOP": "stop"}.get(verb, str(action))
 
 
@@ -198,7 +198,7 @@ def describe(obs, state, me, current=None, waiting=False, plan=(), recent=()) ->
             line += "in your hands" if held[t] == me else "in your partner's hands"
         else:
             s = macro.where(*tags[t])
-            line += f"on {macro.STATION_NAME[s]} ({s})" if s else "on the floor"
+            line += f"on {macro.STATION_NAMES[s]} ({s})" if s else "on the floor"
             d, done = _DEF.get(s), scans.get(str(t))
             if done is not None and d is not None:
                 if burning.get(str(t)):

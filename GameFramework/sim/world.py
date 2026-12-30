@@ -28,9 +28,6 @@ from sim.cost_model import FlatCost
 # Where a loose item sits when it isn't at any station -- the shared counter.
 TABLE = "TABLE"
 
-# "1"/"2a"/"2b"/"3" -> COOK/SLICE/...
-_STYPE_TO_DEST = {A.NAME_TO_STYPE[name]: dest for name, dest in A._NAME_TO_DEST.items()}
-
 # Tags that are real food. Player head tags and the camera's phantom tag 17
 # never become items.
 FOOD_TAGS = tuple(
@@ -52,7 +49,7 @@ class SimAgent:
 
     def __init__(self, spec: AgentSpec):
         self.spec = spec
-        self.location: str | None = None   # dest label, or None while in transit
+        self.location: str | None = None   # station id, or None while in transit
         self.busy_until: float = 0.0
         self.action = None                 # the Action being carried out
         self.carrying: int | None = None   # tag held mid-move
@@ -125,8 +122,7 @@ class World:
     def _tick_stations(self) -> dict[str, dict]:
         """Advance every station one dt, exactly as main.py's loop does."""
         statuses: dict[str, dict] = {}
-        for stype, st in self.stations.items():
-            dest = _STYPE_TO_DEST[stype]
+        for dest, st in self.stations.items():
             # Gated stations only progress while somebody stands there.
             if st.player_zone is None:
                 present = True
@@ -135,7 +131,7 @@ class World:
             # _tick mutates the list it's given (cook_one filtering), so hand it
             # a fresh one each time.
             status = st._tick(list(self._tags_at(dest)), present)
-            statuses[stype] = status
+            statuses[dest] = status
         return statuses
 
     # --- delivery -----------------------------------------------------------

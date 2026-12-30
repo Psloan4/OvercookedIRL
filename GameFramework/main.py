@@ -322,14 +322,11 @@ class OvercookedIRLApp:
         statuses: dict[str, dict] = {}
         item_burnt = False
         item_complete = False
-        # The UI zones key off station.type; actions.py needs the "1"/"2a" keys.
-        action_statuses: dict[str, dict] = {}
-        for stype, station in self.stations.items():
+        for station_id, station in self.stations.items():
             ids = [tag_id for (tag_id, cx, cy) in tags if station.contains(cx, cy)]
             present = player_present.get(station.player_zone, True)
             status = station._tick(ids, present)
-            statuses[station.type] = status
-            action_statuses[stype] = status
+            statuses[station_id] = status
             scan_progress.update(status.get("scans", {}))
             burning_map.update(status.get("burning", {}))
             combining_map.update(status.get("combining", {}))
@@ -367,7 +364,7 @@ class OvercookedIRLApp:
         self.game_page.update_orders(self.order_handler.orders)
 
         if self.actions_window is not None:
-            self.actions_window.update_view(render_list, self.order_handler.orders, action_statuses)
+            self.actions_window.update_view(render_list, self.order_handler.orders, statuses)
 
     @staticmethod
     def _in_zone(px: float, py: float, zone: dict) -> bool:

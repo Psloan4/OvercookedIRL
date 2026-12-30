@@ -45,14 +45,13 @@ from bridge.engine import FOOD_TAGS
 from config import (COMBINATIONS, COMPLETE_STATES, GAME_SECONDS,
                     ICE_CREAM_FLAVORS, PLAYER_ZONES, RECIPIES, STATION_DEFS,
                     TABLE_REGION)
-from rules.actions import NAME_TO_STYPE
 
 _tx, _ty, _tw, _th = TABLE_REGION
 CENTRE = (_tx + _tw / 2.0, _ty + _th / 2.0)
 SCALE = 300.0
 
 ZONES = tuple(PLAYER_ZONES)                       # gated stations, by zone key
-STYPES = tuple(NAME_TO_STYPE[d["name"]] for d in STATION_DEFS)
+STYPES = tuple(d["id"] for d in STATION_DEFS)
 ORDER_TYPES = tuple(COMPLETE_STATES)
 MAX_ORDERS = 5
 

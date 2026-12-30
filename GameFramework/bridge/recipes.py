@@ -12,10 +12,8 @@ COMPLETE_STATES), add its recipe here; recipes_test fails until you do.
 from __future__ import annotations
 
 from config import (ASSET_MAP, COMPLETE_STATES, FINAL_STATION_DEF,
-                    STATION_COLORS, STATION_DEFS)
+                    STATION_COLORS, STATION_DEFS, STATION_NAMES)
 
-STATION_NAMES = {"1": "Cooking", "2a": "Slicing", "2b": "Assembling",
-                 "3": "Plating", "4": "Delivery"}
 DELIVERY = "4"
 
 
@@ -98,7 +96,7 @@ def seconds(s) -> float | None:
     if s["at"] == DELIVERY:
         return None
     scan = next(d["scan_time"] for d in STATION_DEFS
-                if d["name"] == STATION_NAMES[s["at"]])
+                if d["id"] == s["at"])
     return scan * (len(s["takes"]) + 1 if len(s["takes"]) > 1 else 1)
 
 

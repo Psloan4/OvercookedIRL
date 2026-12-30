@@ -192,7 +192,7 @@ class TableView(QWidget):
                 d["w"] / tw,
                 d["h"] / th,
             )
-            self._zones[d["type"]] = zone
+            self._zones[d["id"]] = zone
             zone.show()
 
     def _compute_table_rect(self) -> QRect:
@@ -256,10 +256,10 @@ class TableView(QWidget):
         self._reposition()
 
     def update_stations(self, statuses: dict[str, dict], item_handler):
-        """statuses: {station_type: status_dict} — drives each zone's pill/info."""
-        for stype, zone in self._zones.items():
-            if stype in statuses:
-                zone.update_status(statuses[stype], item_handler)
+        """statuses: {station id: status_dict} — drives each zone's pill/info."""
+        for station_id, zone in self._zones.items():
+            if station_id in statuses:
+                zone.update_status(statuses[station_id], item_handler)
 
     def _reposition(self):
         r = self._table_rect

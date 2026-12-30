@@ -1,7 +1,6 @@
 import time
 import itertools
 from rules.item import Item, ItemHandler
-from rules.actions import NAME_TO_STYPE
 from config import COMBINATIONS, GRACE_SECONDS, STATION_DEFS
 
 
@@ -15,7 +14,7 @@ class Station:
         x, y, w, h,
         scan_time,
         burn_time,
-        type,
+        accepts,
         burn_type,
         combinable,
         item_handler,
@@ -30,7 +29,7 @@ class Station:
         self.y = y
         self.w = w
         self.h = h
-        self.type = type
+        self.accepts = accepts
         self.burn_type = burn_type
         self.combinable = combinable
         self.combine_both = combine_both #bool that determines how combined tags are handled
@@ -105,9 +104,9 @@ class Station:
         return self.item_handler.get_item(tag)
 
     def _matches(self, tag: int) -> bool:
-        """Does this tag's item currently need THIS station (state == type)?"""
+        """Does this tag's item currently need THIS station (state in accepts)?"""
         item = self._ensure_item(tag)
-        return item is not None and item.state in self.type
+        return item is not None and item.state in self.accepts
 
     def _is_burning(self, tag: int) -> bool:
         item = self.item_handler.get_item(tag) if self.item_handler.has_item(tag) else None
@@ -329,18 +328,18 @@ class Station:
 
 
 def build_stations(item_handler, clock=time.time, debug=False) -> dict[str, Station]:
-    """Every station in config.STATION_DEFS, by its "1" / "2a" / "2b" / "3" key.
+    """Every station in config.STATION_DEFS, by its id.
 
     The live game, the bridge and the headless sim all build theirs here, so a
     new Station option only needs passing on once.
     """
     return {
-        NAME_TO_STYPE[d["name"]]: Station(
+        d["id"]: Station(
             name=d["name"],
             x=d["x"], y=d["y"], w=d["w"], h=d["h"],
             scan_time=d["scan_time"],
             burn_time=d.get("burn_time", d["scan_time"]),
-            type=d["type"],
+            accepts=d["accepts"],
             burn_type=d["burn_type"],
             combinable=d["combinable"],
             item_handler=item_handler,

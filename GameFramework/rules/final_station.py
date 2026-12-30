@@ -18,7 +18,6 @@ class FinalStation:
         self.y = station_def["y"]
         self.w = station_def["w"]
         self.h = station_def["h"]
-        self.type = station_def.get("type", "4")
         self.required_frames = station_def.get("required_frames", 2)
         self.frames_seen: dict[int, int] = {}
 

@@ -189,7 +189,7 @@ class Planner:
         # A full station blocks everything headed there, so clear it first.
         ranked.sort(key=lambda a: a.tag is None or at(a.tag) not in full)
         for a in ranked:
-            dest = actions_mod._DEST_TO_STYPE.get(a.dest)
+            dest = a.dest
             if a.verb == "WAIT":
                 if a.ready and macro.station_at(me) == dest:
                     continue        # already here and attending
@@ -208,7 +208,7 @@ class Planner:
         """Holding something with no plan (a failed step): put it where it
         goes next if there's room, or back on the board."""
         for a in self._ranked(obs, state):
-            dest = actions_mod._DEST_TO_STYPE.get(a.dest)
+            dest = a.dest
             if a.verb == "MOVE" and a.tag == tag and macro.free_spots(dest, obs, tag):
                 return [f"GOTO:{dest}", macro.PLACE]
         return ["GOTO:4", macro.PLACE]

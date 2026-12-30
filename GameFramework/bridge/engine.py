@@ -34,7 +34,6 @@ from config import (
     COMPLETE_STATES,
     IDS,
 )
-from rules.actions import NAME_TO_STYPE
 from rules.final_station import FinalStation
 from rules.item import ItemHandler
 from rules.order import OrderHandler
@@ -92,7 +91,7 @@ def client_config() -> dict:
         "table_region": list(TABLE_REGION),
         "stations": [
             {
-                "stype": NAME_TO_STYPE[d["name"]],
+                "stype": d["id"],
                 "name": d["name"],
                 "x": d["x"], "y": d["y"], "w": d["w"], "h": d["h"],
                 "player_zone": d.get("player_zone"),

@@ -233,7 +233,7 @@ class Executor:
                 return "not at a station"
             sp = self._free_spot(s, obs, body)
             if sp is None:
-                return f"{macro.STATION_NAME[s]} is full"
+                return f"{macro.STATION_NAMES[s]} is full"
             self._pose = (sp.x, sp.y, sp.rot)
         else:
             return f"unknown action {self.current!r}"

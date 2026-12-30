@@ -23,8 +23,8 @@ from config import STATION_DEFS
 DT = 1.0 / 60.0
 
 CENTRE = {
-    stype: (d["x"] + d["w"] / 2, d["y"] + d["h"] / 2)
-    for stype, d in zip(["1", "2a", "2b", "3"], STATION_DEFS)
+    d["id"]: (d["x"] + d["w"] / 2, d["y"] + d["h"] / 2)
+    for d in STATION_DEFS
 }
 _F = bridge_final_def()
 CENTRE["4"] = (_F["x"] + _F["w"] / 2, _F["y"] + _F["h"] / 2)
